@@ -9,7 +9,7 @@
 // plugins into ~/.gemini (or only the hook layer when --hook-only is passed).
 //
 // Usage:
-//   node hooks/unix/hooks-installer.mjs install   [--force] [--hook-only] [--skip-hook-verify] [--workspace-path DIR] [--target-home DIR]
+//   node hooks/unix/hooks-installer.mjs install   [--force] [--hook-only] [--hook-plugin] [--skip-hook-verify] [--workspace-path DIR] [--target-home DIR]
 //   node hooks/unix/hooks-installer.mjs uninstall [--force] [--target-home DIR]
 //
 // Key safety guarantees:
@@ -36,8 +36,10 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REPO_HOOKS = path.join(REPO_ROOT, 'hooks', 'hooks.json');
 const REPO_SCRIPTS = path.join(REPO_ROOT, 'hooks', 'scripts');
+const REPO_HOOK_PLUGIN = path.join(REPO_ROOT, 'plugins', 'antigravity-hard-gate');
 const REPO_GEMINI = path.join(REPO_ROOT, 'global', 'GEMINI.md');
 const HOOK_TOP_KEYS = ['hard-gate', 'read-loop-efficiency', 'read-loop-enforcement'];
+const HOOK_PLUGIN_NAME = 'antigravity-hard-gate';
 const MANAGED_MARKER = '.antigravity-rules-managed';
 const LEGACY_PLUGIN_NAME = 'anyi-global-rules';
 const PLUGIN_NAMES = [
@@ -81,6 +83,7 @@ function parseArgs(argv) {
     action: argv[0],
     force: false,
     hookOnly: false,
+    hookPlugin: false,
     skipVerify: false,
     workspacePath: '',
     home: os.homedir(),
@@ -89,13 +92,14 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--force' || a === '-f') opts.force = true;
     else if (a === '--hook-only' || a === '-HookOnly') opts.hookOnly = true;
+    else if (a === '--hook-plugin' || a === '-HookPlugin') opts.hookPlugin = true;
     else if (a === '--skip-hook-verify') opts.skipVerify = true;
     else if (a === '--workspace-path' || a === '-w') opts.workspacePath = argv[++i] || '';
     else if (a === '--target-home') opts.home = argv[++i] || '';
     else fail('unknown option: ' + a);
   }
   if (!['install', 'uninstall'].includes(opts.action)) {
-    fail('usage: hooks-installer.mjs install|uninstall [--force] [--hook-only] [--skip-hook-verify] [--workspace-path DIR] [--target-home DIR]');
+    fail('usage: hooks-installer.mjs install|uninstall [--force] [--hook-only] [--hook-plugin] [--skip-hook-verify] [--workspace-path DIR] [--target-home DIR]');
   }
   if (!opts.home) fail('--target-home cannot be empty.');
   opts.home = path.resolve(opts.home);
@@ -155,7 +159,26 @@ function timestamp() {
 }
 
 /** Managed targets relative to ~/.gemini (POSIX separators). */
-function getManagedTargets(hookOnly) {
+function getManagedTargets(hookOnly, hookPlugin = false, hasGlobalHookOverlap = false) {
+  if (hookPlugin) {
+    const pluginTargets = [
+      ...(hasGlobalHookOverlap ? [{ rel: 'config/hooks.json', mode: 'DEDUP (remove old hook keys)', isDir: false }] : []),
+      { rel: 'config/config.json', mode: hookOnly ? 'MERGE (enable antigravity-hard-gate)' : 'MERGE (enable 6 plugins)', isDir: false },
+      { rel: 'config/plugins/' + HOOK_PLUGIN_NAME, mode: 'OVERWRITE (managed)', isDir: true },
+    ];
+    if (hookOnly) return pluginTargets;
+    return [
+      { rel: 'GEMINI.md', mode: 'MERGE (marker block)', isDir: false },
+      ...pluginTargets,
+      { rel: 'config/plugins/antigravity-core-rules', mode: 'OVERWRITE (managed)', isDir: true },
+      { rel: 'config/plugins/search-routing', mode: 'OVERWRITE (managed)', isDir: true },
+      { rel: 'config/plugins/docx-delivery', mode: 'OVERWRITE (managed)', isDir: true },
+      { rel: 'config/plugins/lieflat-less-ai-tone', mode: 'OVERWRITE (managed)', isDir: true },
+      { rel: 'config/plugins/humanizer-zh', mode: 'OVERWRITE (managed)', isDir: true },
+      { rel: 'config/skills/client-maintenance', mode: 'OVERWRITE (managed)', isDir: true },
+      { rel: 'config/skills/chinese-novelist', mode: 'OVERWRITE (managed)', isDir: true },
+    ];
+  }
   const scripts = fs.readdirSync(REPO_SCRIPTS)
     .filter((f) => fs.statSync(path.join(REPO_SCRIPTS, f)).isFile())
     .sort();
@@ -258,7 +281,11 @@ async function install(opts) {
     console.log('  Workspace   : ' + opts.workspacePath + ' (' + forwardWs + ')');
   }
   console.log('  Node        : ' + NODE + ' (' + process.version + ')');
-  if (opts.hookOnly) {
+  if (opts.hookOnly && opts.hookPlugin) {
+    console.log('  Mode        : HOOK ONLY + PLUGIN (plugins/antigravity-hard-gate; global hooks.json deduplicated)');
+  } else if (opts.hookPlugin) {
+    console.log('  Mode        : FULL + HOOK PLUGIN (plugins/antigravity-hard-gate; global hooks.json deduplicated)');
+  } else if (opts.hookOnly) {
     console.log('  Mode        : HOOK ONLY (hooks.json + scripts/; rules/skills/tone skipped)');
   } else {
     console.log('  Mode        : FULL (5 layers: hooks + global + rules + skills/agents + tone)');
@@ -266,12 +293,19 @@ async function install(opts) {
   console.log('======================================================================');
 
   // 0. Pre-parse config.json and hooks.json before touching anything
-  const existingCfg = opts.hookOnly ? null : readJsonOrNull(P.configJson, 'existing config.json');
+  const needConfigJson = !opts.hookOnly || opts.hookPlugin;
+  const existingCfg = needConfigJson ? readJsonOrNull(P.configJson, 'existing config.json') : null;
   const existingHooks = readJsonOrNull(P.hooks, 'existing hooks.json');
-  const repoHooks = readJsonOrNull(REPO_HOOKS, 'repo hooks.json');
-  if (!repoHooks) fail('repo hooks/hooks.json is missing or empty.');
+  const repoHooks = opts.hookPlugin
+    ? readJsonOrNull(path.join(REPO_HOOK_PLUGIN, 'hooks.json'), 'plugin hooks.json')
+    : readJsonOrNull(REPO_HOOKS, 'repo hooks.json');
+  if (!repoHooks) fail('hook definition JSON is missing or empty.');
+  const hasGlobalHookOverlap = Boolean(
+    existingHooks && typeof existingHooks === 'object' && !Array.isArray(existingHooks) &&
+    HOOK_TOP_KEYS.some((k) => Object.prototype.hasOwnProperty.call(existingHooks, k)),
+  );
 
-  const managed = getManagedTargets(opts.hookOnly);
+  const managed = getManagedTargets(opts.hookOnly, opts.hookPlugin, hasGlobalHookOverlap);
   const existing = [];
   const skippedUnmanaged = [];
   for (const item of managed) {
@@ -338,6 +372,7 @@ async function install(opts) {
     targetHome: opts.home,
     workspacePath: opts.workspacePath,
     mode: opts.hookOnly ? 'hook-only' : 'full',
+    hookMode: opts.hookPlugin ? 'plugin' : 'global',
     platform: process.platform,
     preExisting: existing.map((x) => x.rel),
     skippedUnmanaged: skippedUnmanaged.map((x) => x.rel),
@@ -345,19 +380,74 @@ async function install(opts) {
   fs.writeFileSync(path.join(backupDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   console.log(`[1/5] Created backup snapshot (${existing.length} pre-existing item(s)): ${backupDir}`);
 
-  // 2. Deploy Layer 1: hooks/ -> merge hooks.json & copy scripts/
-  fs.mkdirSync(P.scripts, { recursive: true });
-  const mergedHooks = existingHooks && typeof existingHooks === 'object' && !Array.isArray(existingHooks) ? existingHooks : {};
-  const rewrittenHooks = rewriteHooks(repoHooks);
-  for (const key of HOOK_TOP_KEYS) {
-    mergedHooks[key] = rewrittenHooks[key];
+  // 2. Deploy Layer 1: hooks/ -> plugin mode OR global hooks.json + scripts/
+  fs.mkdirSync(P.config, { recursive: true });
+  if (opts.hookPlugin) {
+    const hookPluginDst = path.join(P.plugins, HOOK_PLUGIN_NAME);
+    if (isManagedDir(hookPluginDst)) {
+      copyTreeWithReplacement(REPO_HOOK_PLUGIN, hookPluginDst, forwardHome, forwardWs);
+      const rewrittenPluginHooks = rewriteHooks(repoHooks);
+      fs.writeFileSync(
+        path.join(hookPluginDst, 'hooks.json'),
+        JSON.stringify(rewrittenPluginHooks, null, 2) + '\n',
+        'utf8',
+      );
+      writeManagedMarker(hookPluginDst);
+    } else {
+      console.log('  [SKIP (unmanaged)] ' + hookPluginDst);
+    }
+    if (hasGlobalHookOverlap) {
+      for (const key of HOOK_TOP_KEYS) {
+        delete existingHooks[key];
+      }
+      fs.writeFileSync(P.hooks, JSON.stringify(existingHooks, null, 2) + '\n', 'utf8');
+      console.log(`  [DEDUP] Removed migrated hook keys (${HOOK_TOP_KEYS.join(', ')}) from global: ${P.hooks}`);
+    }
+    console.log(`[2/5] Deployed native hook plugin (with absolute Node path): ${hookPluginDst}`);
+  } else {
+    fs.mkdirSync(P.scripts, { recursive: true });
+    const mergedHooks = existingHooks && typeof existingHooks === 'object' && !Array.isArray(existingHooks) ? existingHooks : {};
+    const rewrittenHooks = rewriteHooks(repoHooks);
+    for (const key of HOOK_TOP_KEYS) {
+      mergedHooks[key] = rewrittenHooks[key];
+    }
+    fs.writeFileSync(P.hooks, JSON.stringify(mergedHooks, null, 2) + '\n', 'utf8');
+    copyTreeWithReplacement(REPO_SCRIPTS, P.scripts, forwardHome, forwardWs);
+    console.log('[2/5] Merged hooks.json (top-level keys) & deployed scripts/.');
+    const existingHookPlugin = path.join(P.plugins, HOOK_PLUGIN_NAME);
+    if (fs.existsSync(existingHookPlugin)) {
+      console.log(`  [WARNING] Detected '${existingHookPlugin}' alongside global hooks.json. Disable the plugin or re-run with --hook-plugin to avoid running hard-gate twice.`);
+    }
   }
-  fs.writeFileSync(P.hooks, JSON.stringify(mergedHooks, null, 2) + '\n', 'utf8');
-  copyTreeWithReplacement(REPO_SCRIPTS, P.scripts, forwardHome, forwardWs);
-  console.log('[2/5] Merged hooks.json (top-level keys) & deployed scripts/.');
+
+  const skippedUnmanagedPlugins = new Set(
+    skippedUnmanaged
+      .map((s) => s.rel.match(/^config\/plugins\/([^/]+)$/))
+      .filter(Boolean)
+      .map((m) => m[1]),
+  );
 
   if (opts.hookOnly) {
-    console.log('[3-5/5] Skipped (--hook-only): GEMINI.md, config.json, rules/, skills/, agents/, tone/ untouched.');
+    if (opts.hookPlugin) {
+      if (skippedUnmanagedPlugins.has(HOOK_PLUGIN_NAME)) {
+        console.log(`[3-5/5] Skipped (--hook-only): unmanaged ${HOOK_PLUGIN_NAME} preserved; config.json untouched.`);
+      } else {
+        const cfgObj = existingCfg && typeof existingCfg === 'object' && !Array.isArray(existingCfg) ? existingCfg : {};
+        if (!cfgObj.plugins || typeof cfgObj.plugins !== 'object' || Array.isArray(cfgObj.plugins)) {
+          cfgObj.plugins = {};
+        }
+        if (!cfgObj.plugins[HOOK_PLUGIN_NAME] || typeof cfgObj.plugins[HOOK_PLUGIN_NAME] !== 'object') {
+          cfgObj.plugins[HOOK_PLUGIN_NAME] = { enabled: true };
+        } else {
+          cfgObj.plugins[HOOK_PLUGIN_NAME].enabled = true;
+        }
+        fs.writeFileSync(P.configJson, JSON.stringify(cfgObj, null, 2) + '\n', 'utf8');
+        console.log('[3-4/5] Skipped (--hook-only): GEMINI.md, rules/, skills/, agents/, tone/ untouched.');
+        console.log(`[5/5] Enabled ${HOOK_PLUGIN_NAME} plugin in: ${P.configJson}`);
+      }
+    } else {
+      console.log('[3-5/5] Skipped (--hook-only): GEMINI.md, config.json, rules/, skills/, agents/, tone/ untouched.');
+    }
   } else {
     // 3. Deploy Layer 2 & 3: merge GEMINI.md & deploy global/ + rules/
     fs.mkdirSync(P.gemini, { recursive: true });
@@ -515,36 +605,41 @@ async function install(opts) {
     }
     console.log('[4/5] Deployed Layer 4 (skills/ & agents/) & Layer 5 (tone/).');
 
-    // 5. Enable 5 plugins in ~/.gemini/config/config.json (migrate legacy key)
+    // 5. Enable plugins in ~/.gemini/config/config.json (migrate legacy key)
     const cfgObj = existingCfg && typeof existingCfg === 'object' && !Array.isArray(existingCfg) ? existingCfg : {};
     if (!cfgObj.plugins || typeof cfgObj.plugins !== 'object' || Array.isArray(cfgObj.plugins)) {
       cfgObj.plugins = {};
     }
     delete cfgObj.plugins[LEGACY_PLUGIN_NAME];
-    for (const pName of PLUGIN_NAMES) {
+    const pluginsToEnable = opts.hookPlugin ? [...PLUGIN_NAMES, HOOK_PLUGIN_NAME] : PLUGIN_NAMES;
+    let enabledCount = 0;
+    for (const pName of pluginsToEnable) {
+      if (skippedUnmanagedPlugins.has(pName)) continue;
       if (!cfgObj.plugins[pName] || typeof cfgObj.plugins[pName] !== 'object') {
         cfgObj.plugins[pName] = { enabled: true };
       } else {
         cfgObj.plugins[pName].enabled = true;
       }
+      enabledCount += 1;
     }
     fs.writeFileSync(P.configJson, JSON.stringify(cfgObj, null, 2) + '\n', 'utf8');
-    console.log(`[5/5] Enabled 5 plugins in: ${P.configJson}`);
+    console.log(`[5/5] Enabled ${enabledCount} managed plugin(s) in: ${P.configJson}`);
   }
 
   // 6. Optional: Run verify-hook.py self-test
   if (opts.skipVerify) {
     console.log('Skipped hook self-test (--skip-hook-verify).');
   } else {
+    const verifyDir = opts.hookPlugin ? REPO_SCRIPTS : P.scripts;
     const py = ['python3', 'python'].find((c) => spawnSync(c, ['--version'], { stdio: 'ignore' }).status === 0);
     if (!py) {
       console.log('WARNING: python3 not found, hook self-test skipped. Run it later with:');
-      console.log(`  python3 "${path.join(P.scripts, 'verify-hook.py')}" --guard node`);
+      console.log(`  python3 "${path.join(verifyDir, 'verify-hook.py')}" --guard node`);
     } else {
       console.log('');
       console.log(`Running PreToolUse hook self-test (${py} verify-hook.py --guard node)...`);
-      const r = spawnSync(py, [path.join(P.scripts, 'verify-hook.py'), '--guard', 'node'], {
-        cwd: P.scripts,
+      const r = spawnSync(py, [path.join(verifyDir, 'verify-hook.py'), '--guard', 'node'], {
+        cwd: verifyDir,
         stdio: 'inherit',
         env: Object.assign({}, process.env, { NODE }),
       });
@@ -552,7 +647,7 @@ async function install(opts) {
         console.error('Hook self-test FAILED. Restore the previous state with ./uninstall.sh.');
         return 1;
       }
-      const tmpLog = path.join(P.scripts, 'hook_log.jsonl');
+      const tmpLog = path.join(verifyDir, 'hook_log.jsonl');
       if (fs.existsSync(tmpLog)) {
         fs.rmSync(tmpLog, { force: true });
       }
@@ -560,7 +655,11 @@ async function install(opts) {
   }
 
   console.log('');
-  if (opts.hookOnly) {
+  if (opts.hookOnly && opts.hookPlugin) {
+    console.log('SUCCESS: Antigravity Hard Gate plugin installed (hook-only plugin mode).');
+  } else if (opts.hookPlugin) {
+    console.log('SUCCESS: Antigravity Agent Rules + Hard Gate plugin installed and verified.');
+  } else if (opts.hookOnly) {
     console.log('SUCCESS: Antigravity Agent Rules hook layer installed (hook-only mode).');
   } else {
     console.log('SUCCESS: Antigravity Agent Rules installed and verified.');
@@ -583,20 +682,30 @@ async function uninstall(opts) {
   }
   const latest = path.join(P.gemini, backups[0]);
   let mode = 'full';
+  let hookMode = 'global';
+  let manifestSkippedRel = [];
   try {
-    mode = JSON.parse(fs.readFileSync(path.join(latest, 'manifest.json'), 'utf8')).mode || 'full';
+    const mf = JSON.parse(fs.readFileSync(path.join(latest, 'manifest.json'), 'utf8'));
+    mode = mf.mode || 'full';
+    hookMode = mf.hookMode || 'global';
+    if (Array.isArray(mf.skippedUnmanaged)) manifestSkippedRel = mf.skippedUnmanaged;
   } catch {
-    /* default to full */
+    /* default to full / global */
   }
 
   const hookOnly = mode === 'hook-only';
-  const cfgObj = hookOnly ? null : readJsonOrNull(P.configJson, 'existing config.json');
+  const hookPlugin = hookMode === 'plugin';
+  const touchConfigJson = !hookOnly || hookPlugin;
+  const cfgObj = touchConfigJson ? readJsonOrNull(P.configJson, 'existing config.json') : null;
 
   // Managed targets (excluding config/config.json, which is handled via key removal)
-  const managedTargets = getManagedTargets(hookOnly)
+  const managedTargets = getManagedTargets(hookOnly, hookPlugin, true)
     .filter((x) => x.rel !== 'config/config.json');
   if (!hookOnly) {
     managedTargets.push({ rel: 'config/plugins/' + LEGACY_PLUGIN_NAME, isDir: true });
+    if (!hookPlugin) {
+      managedTargets.push({ rel: 'config/plugins/' + HOOK_PLUGIN_NAME, isDir: true });
+    }
     for (const ssk of STANDALONE_SKILLS) {
       managedTargets.push({ rel: 'antigravity/skills/' + ssk, isDir: true });
     }
@@ -615,6 +724,13 @@ async function uninstall(opts) {
       }
       continue;
     }
+    if (hookPlugin && rel === 'config/hooks.json') {
+      // Plugin-mode install never creates global hooks.json; only restore if deduplicated & backed up.
+      if (fs.existsSync(backupItem)) {
+        toRestore.push({ rel, backupItem, liveItem });
+      }
+      continue;
+    }
     if (fs.existsSync(backupItem)) {
       toRestore.push({ rel, backupItem, liveItem });
     } else if (fs.existsSync(liveItem)) {
@@ -629,17 +745,17 @@ async function uninstall(opts) {
   console.log('======================================================================');
   console.log('Antigravity Agent Rules Uninstaller (macOS / Linux)');
   console.log('  Target Home   : ' + opts.home);
-  console.log('  Latest Backup : ' + latest + ` (mode: ${mode})`);
+  console.log('  Latest Backup : ' + latest + ` (mode: ${mode}, hookMode: ${hookMode})`);
   console.log('======================================================================');
   console.log('');
   console.log('Planned actions:');
   for (const r of toRestore) console.log('  [RESTORE from backup] ' + r.liveItem);
   for (const d of toDelete) console.log('  [DELETE (managed)]    ' + d.liveItem);
   for (const s of skippedUnmanaged) console.log(`  [SKIP (unmanaged)]    ${s.liveItem} (no ${MANAGED_MARKER} marker)`);
-  if (!hookOnly && fs.existsSync(P.configJson)) {
+  if (touchConfigJson && fs.existsSync(P.configJson)) {
     console.log('  [CLEANUP plugins]     ' + P.configJson);
   }
-  if (!toRestore.length && !toDelete.length && (hookOnly || !fs.existsSync(P.configJson))) {
+  if (!toRestore.length && !toDelete.length && (!touchConfigJson || !fs.existsSync(P.configJson))) {
     console.log('  (nothing to do)');
   }
   console.log('');
@@ -663,10 +779,19 @@ async function uninstall(opts) {
     }
   }
 
-  // 3. Remove only the plugin entries owned by this repo from config.json
-  if (!hookOnly && cfgObj && cfgObj.plugins && typeof cfgObj.plugins === 'object') {
-    delete cfgObj.plugins[LEGACY_PLUGIN_NAME];
-    for (const pName of PLUGIN_NAMES) {
+  // 3. Remove only the managed plugin entries owned by this repo from config.json
+  const protectedUnmanagedPlugins = new Set(
+    [...manifestSkippedRel, ...skippedUnmanaged.map((s) => s.rel)]
+      .map((r) => String(r).match(/^config[\\/]plugins[\\/]([^\\/]+)$/))
+      .filter(Boolean)
+      .map((m) => m[1]),
+  );
+  if (touchConfigJson && cfgObj && cfgObj.plugins && typeof cfgObj.plugins === 'object') {
+    const keysToRemove = hookOnly && hookPlugin
+      ? [HOOK_PLUGIN_NAME]
+      : [LEGACY_PLUGIN_NAME, HOOK_PLUGIN_NAME, ...PLUGIN_NAMES];
+    for (const pName of keysToRemove) {
+      if (protectedUnmanagedPlugins.has(pName)) continue;
       delete cfgObj.plugins[pName];
     }
     fs.writeFileSync(P.configJson, JSON.stringify(cfgObj, null, 2) + '\n', 'utf8');

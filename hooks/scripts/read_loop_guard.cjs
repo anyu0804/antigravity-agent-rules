@@ -58,8 +58,20 @@ function inspectCall(call) {
   }
   return result;
 }
+function resolveDataRoot(options = {}) {
+  if (options.root) return options.root;
+  const pluginData = typeof process.env.PLUGIN_DATA === 'string' ? process.env.PLUGIN_DATA.trim() : '';
+  return pluginData || __dirname;
+}
+function loadConfig(dataRoot, options = {}) {
+  if (options.config) return options.config;
+  const dataConfig = path.join(dataRoot, 'read_loop_settings.json');
+  if (fs.existsSync(dataConfig)) return JSON.parse(fs.readFileSync(dataConfig, 'utf8'));
+  return JSON.parse(fs.readFileSync(path.join(__dirname, 'read_loop_settings.json'), 'utf8'));
+}
 function appendLog(root, record) {
   try {
+    fs.mkdirSync(root, { recursive: true });
     const file = path.join(root, 'read_loop_log.jsonl');
     if (fs.existsSync(file) && fs.statSync(file).size > 5 * 1024 * 1024) {
       try { fs.renameSync(file, file + '.1'); } catch { return; }
@@ -109,8 +121,8 @@ function scanEpoch(payload, state) {
   } catch { return null; }
 }
 function handle(payload, event, options = {}) {
-  const root = options.root || __dirname;
-  const config = options.config || JSON.parse(fs.readFileSync(path.join(root, 'read_loop_settings.json'), 'utf8'));
+  const root = resolveDataRoot(options);
+  const config = loadConfig(root, options);
   const allow = event === 'pre' ? { decision: 'allow' } : {};
   const conv = payload?.conversationId;
   if (typeof conv !== 'string' || !/^[a-z0-9_-]{1,100}$/i.test(conv)) {
@@ -180,12 +192,13 @@ function handle(payload, event, options = {}) {
 function main() {
   const started = process.hrtime.bigint();
   const event = process.argv[2] === 'post' ? 'post' : 'pre';
+  const dataRoot = resolveDataRoot();
   let output = event === 'pre' ? { decision: 'allow' } : {};
-  try { output = handle(JSON.parse(fs.readFileSync(0, 'utf8')), event); } catch (error) {
-    appendLog(__dirname, { event, verdict: 'ERROR_FAILOPEN', error: error.code || error.name || 'UnknownError' });
+  try { output = handle(JSON.parse(fs.readFileSync(0, 'utf8')), event, { root: dataRoot }); } catch (error) {
+    appendLog(dataRoot, { event, verdict: 'ERROR_FAILOPEN', error: error.code || error.name || 'UnknownError' });
   }
-  appendLog(__dirname, { event, verdict: 'DURATION', durationMs: Number(process.hrtime.bigint() - started) / 1e6 });
+  appendLog(dataRoot, { event, verdict: 'DURATION', durationMs: Number(process.hrtime.bigint() - started) / 1e6 });
   process.stdout.write(JSON.stringify(output));
 }
-module.exports = { handle, inspectCall, normalized };
+module.exports = { handle, inspectCall, normalized, resolveDataRoot, loadConfig };
 if (require.main === module) main();

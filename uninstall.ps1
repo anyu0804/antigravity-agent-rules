@@ -52,14 +52,22 @@ if ($BackupDirs.Count -eq 0) {
 $LatestBackup   = $BackupDirs[0].FullName
 $ConfigJsonPath = Join-Path $ConfigDir 'config.json'
 
-# Read install mode from the backup manifest (hook-only installs never touched config.json)
-$InstallMode  = 'full'
-$ManifestPath = Join-Path $LatestBackup 'manifest.json'
+# Read install mode, hookMode & skippedUnmanaged from the backup manifest
+$InstallMode           = 'full'
+$HookMode              = 'global'
+$ManifestSkippedRel    = @()
+$ManifestPath          = Join-Path $LatestBackup 'manifest.json'
 if (Test-Path -LiteralPath $ManifestPath) {
     try {
         $mf = [System.IO.File]::ReadAllText($ManifestPath, $Utf8NoBom) | ConvertFrom-Json
         if ($null -ne $mf.PSObject.Properties['mode'] -and $mf.mode -eq 'hook-only') {
             $InstallMode = 'hook-only'
+        }
+        if ($null -ne $mf.PSObject.Properties['hookMode'] -and $mf.hookMode -eq 'plugin') {
+            $HookMode = 'plugin'
+        }
+        if ($null -ne $mf.PSObject.Properties['skippedUnmanaged'] -and $null -ne $mf.skippedUnmanaged) {
+            $ManifestSkippedRel = @($mf.skippedUnmanaged)
         }
     } catch { }
 }
@@ -90,6 +98,7 @@ $ManagedRelPaths = @(
     'config\scripts\read_loop_settings.json',
     'config\scripts\test-cases.txt',
     'config\scripts\verify-hook.py',
+    'config\plugins\antigravity-hard-gate',
     'config\plugins\antigravity-core-rules',
     'config\plugins\anyi-global-rules',
     'config\plugins\search-routing',
@@ -103,8 +112,12 @@ $ManagedRelPaths = @(
 )
 
 if ($InstallMode -eq 'hook-only') {
-    # Hook-only installs touched only hooks.json and scripts/; never delete the user's own GEMINI.md or plugins
-    $ManagedRelPaths = @($ManagedRelPaths | Where-Object { $_ -like 'config\hooks.json' -or $_ -like 'config\scripts\*' })
+    if ($HookMode -eq 'plugin') {
+        $ManagedRelPaths = @('config\hooks.json', 'config\plugins\antigravity-hard-gate')
+    } else {
+        # Global hook-only installs touched only hooks.json and scripts/
+        $ManagedRelPaths = @($ManagedRelPaths | Where-Object { $_ -like 'config\hooks.json' -or $_ -like 'config\scripts\*' })
+    }
 }
 
 $ToRestore        = @()
@@ -117,6 +130,13 @@ foreach ($rel in $ManagedRelPaths) {
     if ($rel -eq 'config\plugins\anyi-global-rules') {
         if (Test-Path -LiteralPath $liveItem) {
             $ToDelete += [PSCustomObject]@{ Rel = $rel; Live = $liveItem }
+        }
+        continue
+    }
+    if ($HookMode -eq 'plugin' -and $rel -eq 'config\hooks.json') {
+        # Plugin-mode install never creates global hooks.json; only restore if deduplicated & backed up.
+        if (Test-Path -LiteralPath $backupItem) {
+            $ToRestore += [PSCustomObject]@{ Rel = $rel; Backup = $backupItem; Live = $liveItem }
         }
         continue
     }
@@ -148,7 +168,8 @@ foreach ($d in $ToDelete) {
 foreach ($s in $SkippedUnmanaged) {
     Write-Host ("  [SKIP (unmanaged)]    {0} (no $ManagedMarkerFile marker)" -f $s.Live)
 }
-if ($InstallMode -ne 'hook-only' -and (Test-Path -LiteralPath $ConfigJsonPath)) {
+$TouchConfigJson = ($InstallMode -ne 'hook-only') -or ($HookMode -eq 'plugin')
+if ($TouchConfigJson -and (Test-Path -LiteralPath $ConfigJsonPath)) {
     Write-Host ("  [CLEANUP plugins]     {0}" -f $ConfigJsonPath)
 }
 
@@ -182,6 +203,7 @@ foreach ($d in $ToDelete) {
 
 # 3. Remove only the plugin entries owned by this repo from config.json
 $PluginNames = @(
+    'antigravity-hard-gate',
     'antigravity-core-rules',
     'anyi-global-rules',
     'search-routing',
@@ -189,9 +211,22 @@ $PluginNames = @(
     'lieflat-less-ai-tone',
     'humanizer-zh'
 )
+if ($InstallMode -eq 'hook-only' -and $HookMode -eq 'plugin') {
+    $PluginNames = @('antigravity-hard-gate')
+}
 
-if ($InstallMode -ne 'hook-only' -and $null -ne $cfgObj -and $null -ne $cfgObj.PSObject.Properties['plugins']) {
+$ProtectedUnmanagedPlugins = @()
+foreach ($sRel in @($ManifestSkippedRel + ($SkippedUnmanaged | ForEach-Object { $_.Rel }))) {
+    if ($sRel -match '^config[\\/]plugins[\\/]([^\\/]+)$') {
+        $ProtectedUnmanagedPlugins += $Matches[1]
+    }
+}
+
+if ($TouchConfigJson -and $null -ne $cfgObj -and $null -ne $cfgObj.PSObject.Properties['plugins']) {
     foreach ($pName in $PluginNames) {
+        if ($ProtectedUnmanagedPlugins -contains $pName) {
+            continue
+        }
         if ($null -ne $cfgObj.plugins.PSObject.Properties[$pName]) {
             $cfgObj.plugins.PSObject.Properties.Remove($pName)
         }

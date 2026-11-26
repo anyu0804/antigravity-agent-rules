@@ -6,6 +6,7 @@ description: 当用户要求清理反重力（Antigravity）缓存、维护客�
 # Antigravity 客户端数据维护与历史归档规范（client-maintenance）
 
 > 权威来源：红线与资产边界以当前工作区根目录的 `AGENTS.md` 与 [`~/.gemini/config/plugins/antigravity-core-rules/rules/AGENTS.md`](../../plugins/antigravity-core-rules/rules/AGENTS.md) 为准。本技能承载客户端数据目录（`~/.gemini/antigravity`）的详细维护、归档与缓存清理规程。
+> 背景补充：自 Antigravity 桌面端 `v2.35.0`（2026-11-23）起，客户端默认无限保留本地会话历史（不再在 500 条后自动裁剪旧会话），长期运行更建议按本规程定期将超过 14 天的陈旧会话压缩归档以控制磁盘体积。
 
 ## 1. 核心安全纪律（不可逾越）
 

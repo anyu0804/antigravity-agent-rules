@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "antigravity-hard-gate",
+  "displayName": "Antigravity Hard Gate",
+  "version": "1.4.0",
+  "logo": "assets/logo.svg",
+  "description": "Cross-platform PreToolUse command safety gate (blocks recursive root/workspace deletion, destructive git commands, and proxy/network tampering) plus PostToolUse read-loop diagnostics for Google Antigravity.",
+  "author": {
+    "name": "安钰 (AnYu) & len (LEN5010)",
+    "url": "https://github.com/anyu0804/antigravity-agent-rules"
+  },
+  "homepage": "https://github.com/anyu0804/antigravity-agent-rules",
+  "repository": "https://github.com/anyu0804/antigravity-agent-rules",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "hooks",
+    "safety",
+    "guard",
+    "pretooluse",
+    "proxy-protection"
+  ]
+}

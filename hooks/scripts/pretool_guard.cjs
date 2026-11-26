@@ -22,14 +22,17 @@
 //      confirm - destructive but sometimes intended (rm -r build, git reset
 //                --hard, stopping a proxy client). Answered with confirmDecision,
 //                which defaults to "deny" so nothing changes until the user opts in.
-//   2. SETTINGS. Optional pretool_guard_settings.json next to this script:
+//   2. SETTINGS & DATA DIR. When running inside an installed Antigravity plugin,
+//      the host injects PLUGIN_DATA for persistent logs and user settings (so
+//      plugin updates never wipe them). Otherwise falls back to this script's
+//      directory. Optional pretool_guard_settings.json (in PLUGIN_DATA or next
+//      to this script):
 //        { "defaultDecision": "allow" | "ask",
 //          "confirmDecision": "deny" | "force_ask" | "ask",
 //          "logAll": false }
-//      Environment variables win over the file: AGY_HOOK_DEFAULT_DECISION,
-//      AGY_HOOK_CONFIRM_DECISION, AGY_HOOK_LOG_ALL. AGY_HOOK_SETTINGS points at
-//      a different settings file. A missing, unreadable or invalid file, and
-//      any unknown value, fall back to the defaults ("allow" / "deny").
+//      Precedence: env vars (AGY_HOOK_DEFAULT_DECISION / AGY_HOOK_CONFIRM_DECISION
+//      / AGY_HOOK_LOG_ALL) > AGY_HOOK_SETTINGS > PLUGIN_DATA/pretool_guard_settings.json
+//      > <scriptDir>/pretool_guard_settings.json > strict defaults ("allow" / "deny").
 //      The file exists because a GUI-launched host does not inherit the
 //      environment of the user's shell.
 //   3. WHAT "allow" AND "ask" MEAN IS DECIDED BY THE HOST, not by this script.
@@ -51,11 +54,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SCRIPT_DIR = __dirname;
-const LOG_FILE = path.join(SCRIPT_DIR, 'hook_log.jsonl');
+const PLUGIN_DATA_DIR = (process.env.PLUGIN_DATA || '').trim();
+const DATA_DIR = PLUGIN_DATA_DIR || SCRIPT_DIR;
+const LOG_FILE = path.join(DATA_DIR, 'hook_log.jsonl');
 const LOG_ROTATE_BYTES = 524288;
 const EOL = process.platform === 'win32' ? '\r\n' : '\n';
 
-const SETTINGS_FILE = process.env.AGY_HOOK_SETTINGS || path.join(SCRIPT_DIR, 'pretool_guard_settings.json');
+function resolveSettingsFile() {
+  if (process.env.AGY_HOOK_SETTINGS) return process.env.AGY_HOOK_SETTINGS;
+  if (PLUGIN_DATA_DIR) {
+    const pluginSettings = path.join(PLUGIN_DATA_DIR, 'pretool_guard_settings.json');
+    if (fs.existsSync(pluginSettings)) return pluginSettings;
+  }
+  return path.join(SCRIPT_DIR, 'pretool_guard_settings.json');
+}
+const SETTINGS_FILE = resolveSettingsFile();
 
 function loadSettings() {
   try {
@@ -249,6 +262,7 @@ function stamp() {
 
 function appendLog(record) {
   try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
     try {
       if (fs.statSync(LOG_FILE).size > LOG_ROTATE_BYTES) fs.renameSync(LOG_FILE, LOG_FILE + '.1');
     } catch { /* no log yet */ }

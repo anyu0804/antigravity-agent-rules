@@ -18,10 +18,14 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Force
 #   pwsh -NoProfile -File .\install.ps1 -WorkspacePath "D:\MyProject"
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookOnly
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookPlugin
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookOnly -HookPlugin
 #
-# -HookOnly installs only the PreToolUse/PostToolUse hook layer (hooks.json
-# merge + scripts/). GEMINI.md, config.json, rules, skills, agents and tone
-# plugins are left untouched.
+# -HookOnly installs only the PreToolUse/PostToolUse hook layer. GEMINI.md,
+# rules, skills, agents and tone plugins are left untouched.
+# -HookPlugin deploys hooks as the native Antigravity plugin
+# (~/.gemini/config/plugins/antigravity-hard-gate, requires Node.js >= 18) and
+# removes duplicate hard-gate/read-loop keys from global config/hooks.json.
 # ============================================================================
 
 param(
@@ -29,7 +33,8 @@ param(
     [string]$WorkspacePath = "",
     [switch]$Force,
     [switch]$SkipHookVerify,
-    [switch]$HookOnly
+    [switch]$HookOnly,
+    [switch]$HookPlugin
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,10 +89,22 @@ Write-Host "  Target Home : $TargetHome ($ForwardHome)"
 if (-not [string]::IsNullOrWhiteSpace($ForwardWs)) {
     Write-Host "  Workspace   : $WorkspacePath ($ForwardWs)"
 }
-if ($HookOnly) {
+if ($HookOnly -and $HookPlugin) {
+    Write-Host "  Mode        : HOOK ONLY + PLUGIN (plugins/antigravity-hard-gate; global hooks.json deduplicated)"
+} elseif ($HookPlugin) {
+    Write-Host "  Mode        : FULL + HOOK PLUGIN (plugins/antigravity-hard-gate; global hooks.json deduplicated)"
+} elseif ($HookOnly) {
     Write-Host "  Mode        : HOOK ONLY (hooks.json + scripts/; rules/skills/tone skipped)"
 }
 Write-Host "======================================================================"
+
+if ($HookPlugin) {
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($null -eq $nodeCmd) {
+        Write-Error "Node.js (>= 18) is required for -HookPlugin mode because antigravity-hard-gate runs pretool_guard.cjs via node. Install Node.js or re-run without -HookPlugin to use pretool_guard.ps1."
+        exit 1
+    }
+}
 
 # ----------------------------------------------------------------------------
 # 0. Pre-parse config.json and hooks.json BEFORE touching any files
@@ -130,27 +147,60 @@ $repoHooksObj = $repoHooksRaw | ConvertFrom-Json
 # ----------------------------------------------------------------------------
 # 1. Inspect existing targets and ask for user confirmation ('y')
 # ----------------------------------------------------------------------------
-$ManagedTargets = @(
-    @{ Rel = 'GEMINI.md';                                 Mode = 'MERGE (marker block)';      IsDir = $false },
-    @{ Rel = 'config\hooks.json';                         Mode = 'MERGE (top-level keys)';    IsDir = $false },
-    @{ Rel = 'config\config.json';                        Mode = 'MERGE (enable 5 plugins)';  IsDir = $false },
-    @{ Rel = 'config\scripts\pretool_guard.ps1';          Mode = 'OVERWRITE';                 IsDir = $false },
-    @{ Rel = 'config\scripts\pretool_guard.cjs';          Mode = 'OVERWRITE';                 IsDir = $false },
-    @{ Rel = 'config\scripts\read_loop_guard.cjs';        Mode = 'OVERWRITE';                 IsDir = $false },
-    @{ Rel = 'config\scripts\read_loop_settings.json';    Mode = 'OVERWRITE';                 IsDir = $false },
-    @{ Rel = 'config\scripts\test-cases.txt';             Mode = 'OVERWRITE';                 IsDir = $false },
-    @{ Rel = 'config\scripts\verify-hook.py';             Mode = 'OVERWRITE';                 IsDir = $false },
-    @{ Rel = 'config\plugins\antigravity-core-rules';     Mode = 'OVERWRITE (managed)';       IsDir = $true },
-    @{ Rel = 'config\plugins\search-routing';             Mode = 'OVERWRITE (managed)';       IsDir = $true },
-    @{ Rel = 'config\plugins\docx-delivery';              Mode = 'OVERWRITE (managed)';       IsDir = $true },
-    @{ Rel = 'config\plugins\lieflat-less-ai-tone';       Mode = 'OVERWRITE (managed)';       IsDir = $true },
-    @{ Rel = 'config\plugins\humanizer-zh';               Mode = 'OVERWRITE (managed)';       IsDir = $true },
-    @{ Rel = 'config\skills\client-maintenance';          Mode = 'OVERWRITE (managed)';       IsDir = $true },
-    @{ Rel = 'config\skills\chinese-novelist';            Mode = 'OVERWRITE (managed)';       IsDir = $true }
-)
+$HookTopKeys = @('hard-gate', 'read-loop-efficiency', 'read-loop-enforcement')
+$HasGlobalHookOverlap = $false
+if ($null -ne $existingHooksObj) {
+    foreach ($hk in $HookTopKeys) {
+        if ($null -ne $existingHooksObj.PSObject.Properties[$hk]) {
+            $HasGlobalHookOverlap = $true
+            break
+        }
+    }
+}
 
-if ($HookOnly) {
-    $ManagedTargets = @($ManagedTargets | Where-Object { $_.Rel -like 'config\hooks.json' -or $_.Rel -like 'config\scripts\*' })
+$ManagedTargets = @()
+if ($HookPlugin) {
+    if (-not $HookOnly) {
+        $ManagedTargets += @{ Rel = 'GEMINI.md';                                Mode = 'MERGE (marker block)';     IsDir = $false }
+    }
+    if ($HasGlobalHookOverlap) {
+        $ManagedTargets += @{ Rel = 'config\hooks.json';                        Mode = 'DEDUP (remove old hook keys)'; IsDir = $false }
+    }
+    $ManagedTargets += @{ Rel = 'config\config.json';                           Mode = $(if ($HookOnly) { 'MERGE (enable antigravity-hard-gate)' } else { 'MERGE (enable 6 plugins)' }); IsDir = $false }
+    $ManagedTargets += @{ Rel = 'config\plugins\antigravity-hard-gate';         Mode = 'OVERWRITE (managed)';      IsDir = $true }
+    if (-not $HookOnly) {
+        $ManagedTargets += @(
+            @{ Rel = 'config\plugins\antigravity-core-rules';                   Mode = 'OVERWRITE (managed)';      IsDir = $true },
+            @{ Rel = 'config\plugins\search-routing';                           Mode = 'OVERWRITE (managed)';      IsDir = $true },
+            @{ Rel = 'config\plugins\docx-delivery';                            Mode = 'OVERWRITE (managed)';      IsDir = $true },
+            @{ Rel = 'config\plugins\lieflat-less-ai-tone';                     Mode = 'OVERWRITE (managed)';      IsDir = $true },
+            @{ Rel = 'config\plugins\humanizer-zh';                             Mode = 'OVERWRITE (managed)';      IsDir = $true },
+            @{ Rel = 'config\skills\client-maintenance';                        Mode = 'OVERWRITE (managed)';      IsDir = $true },
+            @{ Rel = 'config\skills\chinese-novelist';                          Mode = 'OVERWRITE (managed)';      IsDir = $true }
+        )
+    }
+} else {
+    $ManagedTargets = @(
+        @{ Rel = 'GEMINI.md';                                 Mode = 'MERGE (marker block)';      IsDir = $false },
+        @{ Rel = 'config\hooks.json';                         Mode = 'MERGE (top-level keys)';    IsDir = $false },
+        @{ Rel = 'config\config.json';                        Mode = 'MERGE (enable 5 plugins)';  IsDir = $false },
+        @{ Rel = 'config\scripts\pretool_guard.ps1';          Mode = 'OVERWRITE';                 IsDir = $false },
+        @{ Rel = 'config\scripts\pretool_guard.cjs';          Mode = 'OVERWRITE';                 IsDir = $false },
+        @{ Rel = 'config\scripts\read_loop_guard.cjs';        Mode = 'OVERWRITE';                 IsDir = $false },
+        @{ Rel = 'config\scripts\read_loop_settings.json';    Mode = 'OVERWRITE';                 IsDir = $false },
+        @{ Rel = 'config\scripts\test-cases.txt';             Mode = 'OVERWRITE';                 IsDir = $false },
+        @{ Rel = 'config\scripts\verify-hook.py';             Mode = 'OVERWRITE';                 IsDir = $false },
+        @{ Rel = 'config\plugins\antigravity-core-rules';     Mode = 'OVERWRITE (managed)';       IsDir = $true },
+        @{ Rel = 'config\plugins\search-routing';             Mode = 'OVERWRITE (managed)';       IsDir = $true },
+        @{ Rel = 'config\plugins\docx-delivery';              Mode = 'OVERWRITE (managed)';       IsDir = $true },
+        @{ Rel = 'config\plugins\lieflat-less-ai-tone';       Mode = 'OVERWRITE (managed)';       IsDir = $true },
+        @{ Rel = 'config\plugins\humanizer-zh';               Mode = 'OVERWRITE (managed)';       IsDir = $true },
+        @{ Rel = 'config\skills\client-maintenance';          Mode = 'OVERWRITE (managed)';       IsDir = $true },
+        @{ Rel = 'config\skills\chinese-novelist';            Mode = 'OVERWRITE (managed)';       IsDir = $true }
+    )
+    if ($HookOnly) {
+        $ManagedTargets = @($ManagedTargets | Where-Object { $_.Rel -like 'config\hooks.json' -or $_.Rel -like 'config\scripts\*' })
+    }
 }
 
 $ExistingItems    = @()
@@ -254,6 +304,7 @@ $manifestObj = [ordered]@{
     targetHome       = $TargetHome
     workspacePath    = $WorkspacePath
     mode             = $(if ($HookOnly) { 'hook-only' } else { 'full' })
+    hookMode         = $(if ($HookPlugin) { 'plugin' } else { 'global' })
     preExisting      = @($ExistingItems | ForEach-Object { $_.Rel })
     skippedUnmanaged = @($SkippedUnmanaged | ForEach-Object { $_.Rel })
 }
@@ -298,34 +349,91 @@ function Copy-TreeWithReplacement([string]$SrcDir, [string]$DstDir) {
 }
 
 # ----------------------------------------------------------------------------
-# 3. Deploy Layer 1: hooks/ -> merge hooks.json & copy scripts/
+# 3. Deploy Layer 1: hooks/ -> plugin mode OR global hooks.json + scripts/
 # ----------------------------------------------------------------------------
 Ensure-Dir $ConfigDir
-$HookTopKeys = @('hard-gate', 'read-loop-efficiency', 'read-loop-enforcement')
-if ($null -eq $existingHooksObj) {
-    $mergedHooksObj = New-Object PSObject
-} else {
-    $mergedHooksObj = $existingHooksObj
-}
-foreach ($hk in $HookTopKeys) {
-    $val = $repoHooksObj.$hk
-    if ($null -eq $mergedHooksObj.PSObject.Properties[$hk]) {
-        $mergedHooksObj | Add-Member -MemberType NoteProperty -Name $hk -Value $val
+if ($HookPlugin) {
+    $HookPluginDst = Join-Path $PluginsDir 'antigravity-hard-gate'
+    if (Test-IsManagedDir $HookPluginDst) {
+        Copy-TreeWithReplacement `
+            -SrcDir (Join-Path $RepoRoot 'plugins\antigravity-hard-gate') `
+            -DstDir $HookPluginDst
+        Write-ManagedMarker $HookPluginDst
     } else {
-        $mergedHooksObj.$hk = $val
+        Write-Host "  [SKIP (unmanaged)] $HookPluginDst"
+    }
+
+    if ($HasGlobalHookOverlap -and ($null -ne $existingHooksObj)) {
+        foreach ($hk in $HookTopKeys) {
+            if ($null -ne $existingHooksObj.PSObject.Properties[$hk]) {
+                $existingHooksObj.PSObject.Properties.Remove($hk)
+            }
+        }
+        $hooksOut = $existingHooksObj | ConvertTo-Json -Depth 20
+        [System.IO.File]::WriteAllText($TargetHooksPath, ($hooksOut + "`r`n"), $Utf8NoBom)
+        Write-Host "  [DEDUP] Removed migrated hook keys ($($HookTopKeys -join ', ')) from global: $TargetHooksPath"
+    }
+    Write-Host "[2/5] Deployed native hook plugin: $HookPluginDst"
+} else {
+    if ($null -eq $existingHooksObj) {
+        $mergedHooksObj = New-Object PSObject
+    } else {
+        $mergedHooksObj = $existingHooksObj
+    }
+    foreach ($hk in $HookTopKeys) {
+        $val = $repoHooksObj.$hk
+        if ($null -eq $mergedHooksObj.PSObject.Properties[$hk]) {
+            $mergedHooksObj | Add-Member -MemberType NoteProperty -Name $hk -Value $val
+        } else {
+            $mergedHooksObj.$hk = $val
+        }
+    }
+    $hooksOut = $mergedHooksObj | ConvertTo-Json -Depth 20
+    [System.IO.File]::WriteAllText($TargetHooksPath, ($hooksOut + "`r`n"), $Utf8NoBom)
+
+    Copy-TreeWithReplacement `
+        -SrcDir (Join-Path $RepoRoot 'hooks\scripts') `
+        -DstDir $ScriptsDir
+
+    Write-Host "[2/5] Merged hooks.json (top-level keys) & deployed scripts/."
+    $existingHookPlugin = Join-Path $PluginsDir 'antigravity-hard-gate'
+    if (Test-Path -LiteralPath $existingHookPlugin) {
+        Write-Host "  [WARNING] Detected '$existingHookPlugin' alongside global hooks.json. Disable the plugin or re-run with -HookPlugin to avoid running hard-gate twice."
     }
 }
-$hooksOut = $mergedHooksObj | ConvertTo-Json -Depth 20
-[System.IO.File]::WriteAllText($TargetHooksPath, ($hooksOut + "`r`n"), $Utf8NoBom)
 
-Copy-TreeWithReplacement `
-    -SrcDir (Join-Path $RepoRoot 'hooks\scripts') `
-    -DstDir $ScriptsDir
-
-Write-Host "[2/5] Merged hooks.json (top-level keys) & deployed scripts/."
+$SkippedUnmanagedPlugins = @(
+    $SkippedUnmanaged |
+    Where-Object { $_.Rel -like 'config\plugins\*' } |
+    ForEach-Object { Split-Path -Leaf $_.Rel }
+)
 
 if ($HookOnly) {
-    Write-Host "[3-5/5] Skipped (-HookOnly): GEMINI.md, config.json, rules/, skills/, agents/, tone/ untouched."
+    if ($HookPlugin) {
+        if ($SkippedUnmanagedPlugins -contains 'antigravity-hard-gate') {
+            Write-Host "[3-5/5] Skipped (-HookOnly): unmanaged antigravity-hard-gate preserved; config.json untouched."
+        } else {
+            if ($null -eq $cfgObj) {
+                $cfgObj = New-Object PSObject
+            }
+            if ($null -eq $cfgObj.PSObject.Properties['plugins']) {
+                $cfgObj | Add-Member -MemberType NoteProperty -Name 'plugins' -Value (New-Object PSObject)
+            }
+            if ($null -eq $cfgObj.plugins.PSObject.Properties['antigravity-hard-gate']) {
+                $pEntry = New-Object PSObject
+                $pEntry | Add-Member -MemberType NoteProperty -Name 'enabled' -Value $true
+                $cfgObj.plugins | Add-Member -MemberType NoteProperty -Name 'antigravity-hard-gate' -Value $pEntry
+            } else {
+                $cfgObj.plugins.'antigravity-hard-gate'.enabled = $true
+            }
+            $jsonOut = $cfgObj | ConvertTo-Json -Depth 20
+            [System.IO.File]::WriteAllText($ConfigJsonPath, ($jsonOut + "`r`n"), $Utf8NoBom)
+            Write-Host "[3-4/5] Skipped (-HookOnly): GEMINI.md, rules/, skills/, agents/, tone/ untouched."
+            Write-Host "[5/5] Enabled antigravity-hard-gate plugin in: $ConfigJsonPath"
+        }
+    } else {
+        Write-Host "[3-5/5] Skipped (-HookOnly): GEMINI.md, config.json, rules/, skills/, agents/, tone/ untouched."
+    }
 } else {
 
 # ----------------------------------------------------------------------------
@@ -474,7 +582,7 @@ foreach ($lms in $LegacyManagedSkills) {
 Write-Host "[4/5] Deployed Layer 4 (skills/ & agents/) & Layer 5 (tone/)."
 
 # ----------------------------------------------------------------------------
-# 6. Enable 5 plugins in ~/.gemini/config/config.json (migrate legacy key)
+# 6. Enable plugins in ~/.gemini/config/config.json (migrate legacy key)
 # ----------------------------------------------------------------------------
 $PluginNames = @(
     'antigravity-core-rules',
@@ -483,6 +591,9 @@ $PluginNames = @(
     'lieflat-less-ai-tone',
     'humanizer-zh'
 )
+if ($HookPlugin) {
+    $PluginNames += 'antigravity-hard-gate'
+}
 
 if ($null -eq $cfgObj) {
     $cfgObj = New-Object PSObject
@@ -493,7 +604,11 @@ if ($null -eq $cfgObj.PSObject.Properties['plugins']) {
 if ($null -ne $cfgObj.plugins.PSObject.Properties['anyi-global-rules']) {
     $cfgObj.plugins.PSObject.Properties.Remove('anyi-global-rules')
 }
+$EnabledCount = 0
 foreach ($pName in $PluginNames) {
+    if ($SkippedUnmanagedPlugins -contains $pName) {
+        continue
+    }
     if ($null -eq $cfgObj.plugins.PSObject.Properties[$pName]) {
         $pEntry = New-Object PSObject
         $pEntry | Add-Member -MemberType NoteProperty -Name 'enabled' -Value $true
@@ -501,11 +616,12 @@ foreach ($pName in $PluginNames) {
     } else {
         $cfgObj.plugins.$pName.enabled = $true
     }
+    $EnabledCount++
 }
 
 $jsonOut = $cfgObj | ConvertTo-Json -Depth 20
 [System.IO.File]::WriteAllText($ConfigJsonPath, ($jsonOut + "`r`n"), $Utf8NoBom)
-Write-Host "[5/5] Enabled 5 plugins in: $ConfigJsonPath"
+Write-Host "[5/5] Enabled $EnabledCount managed plugin(s) in: $ConfigJsonPath"
 }
 
 # ----------------------------------------------------------------------------
@@ -513,15 +629,26 @@ Write-Host "[5/5] Enabled 5 plugins in: $ConfigJsonPath"
 # ----------------------------------------------------------------------------
 if (-not $SkipHookVerify) {
     $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-    $verifyScript = Join-Path $ScriptsDir 'verify-hook.py'
+    if ($HookPlugin) {
+        $verifyScript = Join-Path $RepoRoot 'hooks\scripts\verify-hook.py'
+        $tmpLogDir    = Join-Path $RepoRoot 'hooks\scripts'
+    } else {
+        $verifyScript = Join-Path $ScriptsDir 'verify-hook.py'
+        $tmpLogDir    = $ScriptsDir
+    }
     if ($null -ne $pyCmd -and (Test-Path -LiteralPath $verifyScript)) {
         Write-Host ""
-        Write-Host "Running PreToolUse hook self-test (verify-hook.py)..."
-        & python $verifyScript
+        if ($HookPlugin) {
+            Write-Host "Running PreToolUse hook self-test (verify-hook.py --guard node)..."
+            & python $verifyScript --guard node
+        } else {
+            Write-Host "Running PreToolUse hook self-test (verify-hook.py)..."
+            & python $verifyScript
+        }
         if ($LASTEXITCODE -ne 0) {
             throw "verify-hook.py failed with exit code $LASTEXITCODE"
         }
-        $tmpLog = Join-Path $ScriptsDir 'hook_log.jsonl'
+        $tmpLog = Join-Path $tmpLogDir 'hook_log.jsonl'
         if (Test-Path -LiteralPath $tmpLog) {
             Remove-Item -LiteralPath $tmpLog -Force -ErrorAction SilentlyContinue
         }
@@ -529,7 +656,11 @@ if (-not $SkipHookVerify) {
 }
 
 Write-Host ""
-if ($HookOnly) {
+if ($HookOnly -and $HookPlugin) {
+    Write-Host "SUCCESS: Antigravity Hard Gate plugin installed (hook-only plugin mode)."
+} elseif ($HookPlugin) {
+    Write-Host "SUCCESS: Antigravity Agent Rules + Hard Gate plugin installed and verified."
+} elseif ($HookOnly) {
     Write-Host "SUCCESS: Antigravity Agent Rules hook layer installed (hook-only mode)."
 } else {
     Write-Host "SUCCESS: Antigravity Agent Rules installed and verified."

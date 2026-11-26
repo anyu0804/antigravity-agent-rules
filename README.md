@@ -10,51 +10,72 @@
 
 > [!WARNING]
 > 使用前请注意以下四点边界：
-> 1. **支持 Windows、macOS 与 Linux 全平台一键部署**：Windows 使用 [`install.ps1`](./install.ps1)（兼容 PowerShell 5.1 / `pwsh` 7，挂载 `pretool_guard.ps1`），macOS / Linux 使用 [`./install.sh`](./install.sh)（基于 Node.js >= 18，挂载跨平台 `pretool_guard.cjs`）。两端均默认执行 **5 层全量安装**，也都支持 `-HookOnly` / `--hook-only` 仅装 Hook 层。
+> 1. **支持原生独立 Hook 插件 + 三端一键脚本部署**：自 Antigravity 桌面端（App）与 `agy` CLI 支持插件级 `hooks.json` 后，底层安全门禁已打包为独立跨平台原生插件 [`plugins/antigravity-hard-gate/`](./plugins/antigravity-hard-gate/)（可通过 `agy plugin install` 一键装入并在桌面端 **Customizations > Installed** 开关，需 Node.js >= 18）。全量 5 层部署继续支持 Windows [`install.ps1`](./install.ps1)（兼容 PowerShell 5.1 / `pwsh` 7）与 macOS / Linux [`./install.sh`](./install.sh)（均支持 `-HookOnly` / `--hook-only` 以及原生插件模式 `-HookPlugin` / `--hook-plugin`）。
 > 2. **正则黑名单是安全网，不是沙箱，可以被绕过**。它已覆盖 `git -C` 全局参数穿透、`rm -r`、`find -delete`、`git checkout -- .`、`git restore .`、`git push origin +main`、`bash -c`/`python -c`/`node -e` 单行删除及上下文数据引号掩码（避免 `grep "rm -rf"` 或 `git commit -m "...rm -rf..."` 误拦），但本质仍是正则匹配，不能替代容器或 OS 级权限隔离。
-> 3. **Hook 默认返回 `allow`（交回宿主审批策略） + 两档拦截 + 日志脱敏**：`pretool_guard.ps1` / `pretool_guard.cjs` 对未命中高危黑名单的命令**默认返回 `{"decision":"allow"}`**。按 Antigravity 当前 [Hooks 官方文档](https://antigravity.google/docs/hooks) 及 Windows 桌面端 `2.31.0` 宿主二进制（`language_server.exe`）真机实测（`VERIFIED`）：6 值返回值（`allow` / `auto_approve` / `ask` / `force_ask` / `deny` / `deny_unless_prior_grant`）中，**`allow` 才是“不干预、交回下一个 Hook 或宿主默认审批策略”**（Turbo 模式下直接放行，Ask-First 模式下仍走宿主确认；**真正替用户跳过 Ask-First 点同意的是 `auto_approve`**）；而 `ask` 是显式要求弹窗确认，若把默认设成 `ask`，Turbo 用户更新后连跑 `git status` 都可能被迫点确认。如需调整，可在脚本同目录新建 `pretool_guard_settings.json`（见下文「拦什么、放什么」；环境变量 `AGY_HOOK_DEFAULT_DECISION` 仍然优先）。命中黑名单的命令分 block / confirm 两档，**默认两档都返回 `deny`**。审计日志 `hook_log.jsonl` **默认只记录被标记（`DENY-DANGER` / `CONFIRM-DANGER`）与解析故障（`ERROR-FAILOPEN`）事件**，不记录日常放行命令，且落盘前自动将命令行中的 Token、密码与 API Key 脱敏为 `<REDACTED>`。
-> 4. 不要把本仓库所有 `.md` 文件拼接塞进同一个系统提示词（System Prompt / `GEMINI.md`）全量常驻。大模型有效注意力有限，全设为 `always_on` 不但白占数万 Token 推理空间，日常聊句简单问答也会触发繁琐的工程仪式并冲淡安全红线。正确用法是只让 `global/` 下约 100 行核心规则常驻，高危命令交给 `hooks/` 在进程级拦截（0 Token 开销），其余 `rules/`、`tone/` 和 `skills/` 由模型按场景触发读取。
+> 3. **Hook 默认返回 `allow`（交回宿主审批策略） + 两档拦截 + `PLUGIN_DATA` 持久化 + 日志脱敏**：`pretool_guard.ps1` / `pretool_guard.cjs` 对未命中高危黑名单的命令**默认返回 `{"decision":"allow"}`**。按 Antigravity 当前 [Hooks 官方文档](https://antigravity.google/docs/hooks) 及 Windows 桌面端宿主二进制（`language_server.exe`）真机实测（`VERIFIED`）：6 值返回值（`allow` / `auto_approve` / `ask` / `force_ask` / `deny` / `deny_unless_prior_grant`）中，**`allow` 才是“不干预、交回下一个 Hook 或宿主默认审批策略”**（Turbo 模式下直接放行，Ask-First 模式下仍走宿主确认；**真正替用户跳过 Ask-First 点同意的是 `auto_approve`**）；而 `ask` 是显式要求弹窗确认，若把默认设成 `ask`，Turbo 用户更新后连跑 `git status` 都可能被迫点确认。如需调整，可在 `PLUGIN_DATA`（插件模式）或脚本同目录新建 `pretool_guard_settings.json`（见下文「拦什么、放什么」；环境变量 `AGY_HOOK_DEFAULT_DECISION` 与 `AGY_HOOK_SETTINGS` 优先）。命中黑名单的命令分 block / confirm 两档，**默认两档都返回 `deny`**。审计日志 `hook_log.jsonl` **默认只记录被标记（`DENY-DANGER` / `CONFIRM-DANGER`）与解析故障（`ERROR-FAILOPEN`）事件**，不记录日常放行命令，且落盘前自动将命令行中的 Token、密码与 API Key 脱敏为 `<REDACTED>`。
+> 4. 不要把本仓库所有 `.md` 文件拼接塞进同一个系统提示词（System Prompt / `GEMINI.md`）全量常驻。大模型有效注意力有限，全设为 `always_on` 不但白占数万 Token 推理空间，日常聊句简单问答也会触发繁琐的工程仪式并冲淡安全红线。正确用法是只让 `global/` 下约 100 行核心规则常驻，高危命令交给 `plugins/antigravity-hard-gate/` 或 `hooks/` 在进程级拦截（0 Token 开销），其余 `rules/`、`tone/` 和 `skills/` 由模型按场景触发读取。
 
 ---
 
 ## 快速安装与卸载
+
+### 仅装底层安全门禁（原生插件，Antigravity 桌面端 App / `agy` CLI）
+
+如果只想装进程级命令拦截与重复读取诊断、不想修改 `GEMINI.md` 或引入规则层，可直接安装独立插件 [`plugins/antigravity-hard-gate/`](./plugins/antigravity-hard-gate/)（需 Node.js >= 18，支持桌面端 **Customizations > Installed** 一键启停；插件级 `PreToolUse` 拦截与 `PLUGIN_DATA` 落盘已在 Windows 桌面端 `2.35.1` 新会话真机实测通过 `VERIFIED`）：
+
+```bash
+# 通过 agy CLI 一键安装（安装后在新开启的会话中生效，无需重启客户端）
+agy plugin install https://github.com/anyu0804/antigravity-agent-rules/tree/main/plugins/antigravity-hard-gate
+```
+
+> **提示**：① 已安装旧版全局 `~/.gemini/config/hooks.json` 钩子的用户，请用下方 `install.ps1 -HookPlugin` / `./install.sh --hook-plugin` 自动备份并剥离全局重复键，避免同类钩子串行跑两遍；② macOS 下从 Dock 启动桌面端时裸 `node` 命令在未改写绝对路径的情况下是否总能命中 `PATH` 属 `NOT_PROVEN`，建议 macOS 用户优先使用 `./install.sh --hook-only --hook-plugin` 自动改写绝对 Node 路径；③ 独立 Antigravity IDE 目前仍使用全局 `hooks.json`（请用下方默认安装命令）。
+
+### 全量 5 层部署与卸载脚本
 
 仓库根目录提供了 Windows 版的 [`install.ps1`](./install.ps1) / [`uninstall.ps1`](./uninstall.ps1)（兼容 Windows PowerShell 5.1 与 `pwsh` 7）以及 macOS / Linux 版的 [`install.sh`](./install.sh) / [`uninstall.sh`](./uninstall.sh)（驱动零依赖的 [`hooks/unix/hooks-installer.mjs`](./hooks/unix/hooks-installer.mjs)）。
 
 ### Windows（PowerShell 5.1 / `pwsh` 7）
 
 ```powershell
-# 一键全量安装 5 层配置并自动跑完 194 项 Hook 离线回归自检（自动化环境跳过确认可加 -Force）
+# 一键全量安装 5 层配置（全局 hooks.json + PS5.1 守卫，不强依赖 Node）并跑完 202 项离线回归自检
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
-# 只装 Hook（防强删 + 代理/网络保护），不动 GEMINI.md、config.json 和规则/Skill/文风层
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookOnly
+# 一键全量安装，并将 Hook 层以原生插件 antigravity-hard-gate 部署（需 Node >= 18，自动去重全局 hooks.json）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookPlugin
 
-# 一键卸载并还原到安装前状态（同样支持 -Force）
+# 只装 Hook 层（可选叠加 -HookPlugin 走原生插件模式），不动 GEMINI.md 和规则/Skill/文风层
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookOnly -HookPlugin
+
+# 一键卸载并还原到安装前状态（自动识别 full / hook-only 与 global / plugin，支持 -Force）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
 ### macOS / Linux（Node.js >= 18）
 
 ```bash
-# 一键全量安装 5 层配置并自动跑完 242 项 Hook 离线回归自检（跳过确认可加 --force，指定工作区可加 --workspace-path DIR）
+# 一键全量安装 5 层配置并自动跑完 251 项 Hook 离线回归自检（跳过确认可加 --force，指定工作区可加 --workspace-path DIR）
 ./install.sh
 
-# 只装 Hook 层（等价于 Windows 的 install.ps1 -HookOnly）
-./install.sh --hook-only
+# 一键全量安装，并将 Hook 层部署为原生插件 antigravity-hard-gate（自动改写 Node 绝对路径并去重全局 hooks.json）
+./install.sh --hook-plugin
 
-# 一键卸载并从最近一次备份完整还原（自动识别 full / hook-only 模式，支持 --force）
+# 只装 Hook 层（可选叠加 --hook-plugin 走原生插件模式）
+./install.sh --hook-only
+./install.sh --hook-only --hook-plugin
+
+# 一键卸载并从最近一次备份完整还原（自动识别 full / hook-only 与 global / plugin，支持 --force）
 ./uninstall.sh
 ```
 
 安装脚本（`install.ps1` 与 `./install.sh`）均按以下 5 步执行：
 1. 校验：先解析现有 `~/.gemini/config/config.json` 与 `hooks.json` 语法，解析失败直接报错退出，不留半成品状态。
-2. 确认：列出 `~/.gemini` 下即将被合并或覆盖的文件/目录，等你输入 `y` 确认后才继续（默认否，加 `-Force` / `--force` 可跳过）。
-3. 备份：把安装前已存在的文件与目录完整备份到 `~/.gemini/backup_antigravity_rules_<timestamp>/`，同时记录 `manifest.json`（含 `mode: full | hook-only`）。
-4. 无损合并与分发：合并 `GEMINI.md` 与 `hooks.json`，将 `file:///<YOUR_PATH>/.gemini/` 链接占位符替换为当前用户家目录正斜杠路径，分发 5 层文件（5 个插件 + 2 个独立 Skills，写入 `.antigravity-rules-managed` 来源标记；若目标同名目录已存在且无该标记则自动跳过，避免覆盖用户自装的完整版同名 Skill），并在 `config.json` 中启用 5 个插件（同时自动迁移清理旧版 `anyi-global-rules` 与旧版 `antigravity/skills/` 托管目录）。
-5. 脚本回归自检：自动运行 `verify-hook.py` 验证全部断言通过（Windows PowerShell 守卫 194 项，macOS / Linux Node 守卫 242 项，含密钥脱敏与零 `ERROR-FAILOPEN` 校验）。
+2. 确认：列出 `~/.gemini` 下即将被合并、去重或覆盖的文件/目录，等你输入 `y` 确认后才继续（默认否，加 `-Force` / `--force` 可跳过）。
+3. 备份：把安装前已存在的文件与目录完整备份到 `~/.gemini/backup_antigravity_rules_<timestamp>/`，同时记录 `manifest.json`（含 `mode: full | hook-only` 与 `hookMode: global | plugin`）。
+4. 无损合并与分发：默认模式合并 `hooks.json` 并部署 `scripts/`；传入 `-HookPlugin` / `--hook-plugin` 时部署原生插件 `plugins/antigravity-hard-gate/`、在 `config.json` 启用并自动剥离全局 `hooks.json` 中的旧同名键（保留用户自定义其他钩子）。全量模式同时合并 `GEMINI.md`、替换 `<YOUR_PATH>` 占位符、分发 5 层插件与独立 Skills（写入 `.antigravity-rules-managed` 跳过用户自有未标记目录），并在 `config.json` 中启用对应插件（同时自动迁移清理旧版 `anyi-global-rules` 与旧版 `antigravity/skills/` 托管目录）。
+5. 脚本回归自检：自动运行 `verify-hook.py` 验证全部断言通过（Windows PowerShell 守卫 202 项，Node 跨平台守卫 251 项，含 `PLUGIN_DATA` 持久化、插件字节同步、密钥脱敏与零 `ERROR-FAILOPEN` 校验）。
 
-只想要拦截功能、不想换掉自己的规则，就用 `-HookOnly`（Windows）或 `--hook-only`（macOS / Linux）：只合并 `hooks.json` 并部署 `scripts/`，第 4 步里的 `GEMINI.md`、插件和 `config.json` 全部跳过，自检照常运行。卸载脚本会从备份的 `manifest.json` 自动识别 `full` 或 `hook-only` 模式，按对应范围还原。
+只想要拦截功能、不想换掉自己的规则，就用 `-HookOnly`（Windows）或 `--hook-only`（macOS / Linux），也可叠加 `-HookPlugin` / `--hook-plugin` 部署为可一键开关的原生插件。卸载脚本会从备份的 `manifest.json` 自动识别模式，按对应范围完整还原。
 
 <details>
 <summary>点击展开：无损合并与占位符替换细节</summary>
@@ -97,7 +118,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 - **block 档**：不可逆、且不可能发生在工作区内的操作——格式化或重建磁盘、删除文件系统根目录 / 盘符根 / 家目录 / 系统目录（`rm -rf /`、`rm -rf ~`、`Remove-Item C:\ -Recurse`、`rd /s /q C:\Users`）、从 `/` 或 `~` 起 `find ... -delete`。恒定返回 `{"decision":"deny","reason":"HARD GATE: blocked - ..."}`，任何设置都改不了。
 - **confirm 档**：其余全部规则——工作区内的递归删除、Git 破坏性操作、注册表删除、代理与网络操作。返回 `confirmDecision`，**默认是 `deny`，与之前的行为一致**；设为 `force_ask` 后改为每次弹出确认（返回 `{"decision":"force_ask","reason":"CONFIRM: ..."}`），`rm -r dist`、`git reset --hard` 这类有时确实想执行的命令由用户当场决定。
 
-**未命中黑名单的命令默认返回 `{"decision":"allow"}`（交回宿主默认审批策略）**。两个默认值都可以在可选的 `pretool_guard_settings.json` 里改。该文件与守卫脚本同目录（`~/.gemini/config/scripts/`），仓库不自带，重新安装不会覆盖，卸载也不会删除：
+**未命中黑名单的命令默认返回 `{"decision":"allow"}`（交回宿主默认审批策略）**。两个默认值都可以在可选的 `pretool_guard_settings.json` 里改。在原生插件模式下优先读取宿主注入的 `PLUGIN_DATA` 持久化目录（如 `~/.gemini/antigravity/plugin_data/antigravity-hard-gate/pretool_guard_settings.json`，更新插件不丢失），未设置 `PLUGIN_DATA` 时回退到脚本同目录（`~/.gemini/config/scripts/`），仓库不自带，重新安装不会覆盖，卸载也不会删除：
 
 ```json
 {
@@ -131,16 +152,16 @@ Antigravity 往 Hook 的 `stdin` 发送的是原始 UTF-8 字节流，但中文 
 
 ### 3. 离线脚本回归自检（`verify-hook.py`）与宿主真机挂载验证
 
-每次修改 `pretool_guard.ps1` 或 `pretool_guard.cjs` 后，运行 [`hooks/scripts/verify-hook.py`](./hooks/scripts/verify-hook.py) 可执行全量离线回归校验（Windows PowerShell 守卫 **194 项**，macOS / Linux Node 守卫 **242 项**）：
+每次修改 `pretool_guard.ps1` 或 `pretool_guard.cjs` 后，运行 [`hooks/scripts/verify-hook.py`](./hooks/scripts/verify-hook.py) 可执行全量离线回归校验（Windows PowerShell 守卫 **202 项**，Node 跨平台守卫 **251 项**，含 `PLUGIN_DATA` 持久化、双脚本规则表比对与 `plugins/antigravity-hard-gate/scripts/` 逐字节同步校验）：
 
 ```bash
-python ~/.gemini/config/scripts/verify-hook.py                # Windows 默认测 PS 版 (194 项)
-python ~/.gemini/config/scripts/verify-hook.py --guard node   # 测跨平台 Node 版 (242 项)
+python hooks/scripts/verify-hook.py                # Windows 默认测 PS 版 (202 项)
+python hooks/scripts/verify-hook.py --guard node   # 测跨平台 Node 版 (251 项)
 ```
 
 跑完除了要求 `FAIL 0`、检查 `hook_log.jsonl` 中 `ERROR-FAILOPEN` 为 `0` 外，还会自动断言日常非拦截命令未被写入日志、且命令行中的测试密钥 `sk-secret...` 已被脱敏为 `<REDACTED>`。
 
-> **注意区分「脚本离线自检」与「宿主真机挂载验证」**：`verify-hook.py` 是通过管道把构造好的 UTF-8 JSON 载荷喂给守卫脚本，只能证明脚本自身的正则、编码解析和脱敏逻辑工作正常（`SCRIPT_SELF_TEST_ONLY`），**不能直接证明 Antigravity 客户端进程已经加载并调用了 `hooks.json`**。安装完成并重启 Antigravity 后，建议在聊天窗口让 Agent 试跑一条无害的受控拦截探针（例如 `rm -r __nonexistent_hook_probe__`），确认工具调用被硬拦截且 `~/.gemini/config/scripts/hook_log.jsonl` 新增一条 `DENY-DANGER` 记录，才代表宿主端挂载真正生效（`VERIFIED`）。
+> **注意区分「脚本离线自检」与「宿主真机挂载验证」**：`verify-hook.py` 是通过管道把构造好的 UTF-8 JSON 载荷喂给守卫脚本，只能证明脚本自身的正则、编码解析和脱敏逻辑工作正常（`SCRIPT_SELF_TEST_ONLY`），**不能直接证明 Antigravity 客户端进程已经加载并调用了 `hooks.json`**。完整的宿主集成验收规程见 [`ACCEPTANCE.md`](./ACCEPTANCE.md)。安装完成并在客户端**开启新会话**（或重启）后，建议在聊天窗口让 Agent 试跑一条无害的受控拦截探针（例如 `rm -r __nonexistent_hook_probe__`），确认工具调用被硬拦截且对应 `hook_log.jsonl`（插件模式在 `PLUGIN_DATA` 下，全局模式在 `~/.gemini/config/scripts/` 下）新增一条 `DENY-DANGER` 记录，才代表宿主端挂载真正生效（`VERIFIED`）。Windows 桌面端 `2.35.1` 已于 2026-11-26 完成 `plugins/antigravity-hard-gate` 新会话真机探针实测（`VERIFIED`：受控探针被插件 `pretool_guard.cjs` 硬拦截且日志正确写入 `plugin_data/antigravity-hard-gate/hook_log.jsonl`）。
 
 ---
 
@@ -165,21 +186,23 @@ flowchart TD
 ## 完整文件总表与手动部署步骤
 
 <details>
-<summary>点击展开：完整文件总表（29 项文件/模块与触发矩阵）</summary>
+<summary>点击展开：完整文件总表（31 项文件/模块与触发矩阵）</summary>
 
 | 仓库内路径 | 原始部署路径（脱敏） | 所属层级 | 触发方式 | 一句话作用 |
 | :--- | :--- | :--- | :--- | :--- |
-| [`install.ps1`](./install.ps1) | 仓库根目录执行（Windows 一键部署入口） | 自动化部署 (`root`) | 手动执行（首次安装或更新规则时） | 预先校验 `config.json`/`hooks.json` 语法、列出待修改项并经 `y` 确认（支持 `-Force` / `-HookOnly`）、自动备份原配置、替换 `<YOUR_PATH>`、按标记/顶层键无损合并 `GEMINI.md` 与 `hooks.json`、分发 5 层文件（独立 Skills 部署到 `~/.gemini/config/skills/`，写入 `.antigravity-rules-managed` 并跳过用户自有未标记目录）、自动迁移旧版 `anyi-global-rules` 与 `antigravity/skills/` 托管目录、启用 5 个插件并跑通 `verify-hook.py` 194 项自检。 |
-| [`uninstall.ps1`](./uninstall.ps1) | 仓库根目录执行（Windows 一键卸载回滚） | 自动化部署 (`root`) | 手动执行（卸载或还原配置时） | 经 `y` 确认后（支持 `-Force`），从最近一次 `backup_antigravity_rules_*` 还原安装前已存在的文件，仅删除含 `.antigravity-rules-managed` 标记的新建目录与文件，并从 `config.json` 移除本仓库插件条目（含旧版 `anyi-global-rules`）。 |
-| [`install.sh`](./install.sh) / [`uninstall.sh`](./uninstall.sh) + [`hooks/unix/hooks-installer.mjs`](./hooks/unix/hooks-installer.mjs) | 仓库根目录执行（macOS / Linux 一键部署与卸载入口） | 自动化部署 (`root`) | 手动执行（macOS / Linux 全量安装、仅装 Hook 或卸载还原时） | 等价于 `install.ps1` / `uninstall.ps1` 的跨平台版（默认 5 层全量安装，支持 `--hook-only`、`--force`、`--workspace-path`）：预校验 `config.json`/`hooks.json`、备份、无损合并 `GEMINI.md` 与 `hooks.json`（改写 Node 绝对路径）、替换 `<YOUR_PATH>` 与 `%USERPROFILE%\`、分发 5 个插件与独立 Skills 至 `~/.gemini/config/skills/`（带 `.antigravity-rules-managed` 保护与旧版托管目录迁移）、启用 `config.json` 插件并跑通 `verify-hook.py --guard node` 242 项自检。 |
+| [`plugins/antigravity-hard-gate/`](./plugins/antigravity-hard-gate/) | `~/.gemini/config/plugins/antigravity-hard-gate/`（`agy plugin install` 或 `-HookPlugin` / `--hook-plugin`） | 原生 Hook 插件 (`plugins/`) | `PreToolUse` (`run_command`) / `PostToolUse` (读写检索工具) | 独立跨平台原生插件包（通过 `agy plugin validate --strict` 零警告校验）：插件根 `hooks.json` 用 `./scripts/pretool_guard.cjs` 与 `./scripts/read_loop_guard.cjs` 相对路径运行，配置与日志持久化在宿主注入的 `PLUGIN_DATA`，可在桌面端 UI 一键开关。 |
+| [`ACCEPTANCE.md`](./ACCEPTANCE.md) | 仓库根目录 | 宿主集成验收规程 | 插件/安装器发版与真机验证时 | 定义 `antigravity-hard-gate` 静态校验、离线回归、隔离沙盒安装回滚及 Antigravity 桌面端真机 `PreToolUse` 探针的通过判据与排查步骤。 |
+| [`install.ps1`](./install.ps1) | 仓库根目录执行（Windows 一键部署入口） | 自动化部署 (`root`) | 手动执行（首次安装或更新规则时） | 预先校验 `config.json`/`hooks.json` 语法、列出待修改项并经 `y` 确认（支持 `-Force` / `-HookOnly` / `-HookPlugin`）、自动备份原配置、替换 `<YOUR_PATH>`、无损合并 `GEMINI.md`（`-HookPlugin` 时部署原生插件并自动去重全局 `hooks.json` 旧键）、分发 5 层文件（独立 Skills 部署到 `~/.gemini/config/skills/`，带 `.antigravity-rules-managed` 保护与旧版目录迁移）、启用插件并跑通 `verify-hook.py` 回归自检（PS 202 项 / Node 251 项）。 |
+| [`uninstall.ps1`](./uninstall.ps1) | 仓库根目录执行（Windows 一键卸载回滚） | 自动化部署 (`root`) | 手动执行（卸载或还原配置时） | 经 `y` 确认后（支持 `-Force`），从最近一次 `backup_antigravity_rules_*` 自动识别 `mode` 与 `hookMode`，还原安装前已存在的文件，仅删除含 `.antigravity-rules-managed` 标记的新建目录与文件，并从 `config.json` 移除本仓库插件条目（含 `antigravity-hard-gate` 与旧版 `anyi-global-rules`）。 |
+| [`install.sh`](./install.sh) / [`uninstall.sh`](./uninstall.sh) + [`hooks/unix/hooks-installer.mjs`](./hooks/unix/hooks-installer.mjs) | 仓库根目录执行（macOS / Linux 一键部署与卸载入口） | 自动化部署 (`root`) | 手动执行（macOS / Linux 全量安装、仅装 Hook、原生插件模式或卸载还原时） | 等价于 `install.ps1` / `uninstall.ps1` 的跨平台版（支持 `--hook-only`、`--hook-plugin`、`--force`、`--workspace-path`）：预校验、备份、无损合并 `GEMINI.md`、`--hook-plugin` 模式下部署 `antigravity-hard-gate` 并改写插件内 Node 绝对路径且自动去重全局 `hooks.json`、分发 5 层文件与独立 Skills 至 `~/.gemini/config/skills/`、启用插件并跑通 `verify-hook.py --guard node` 251 项自检。 |
 | [`hooks/hooks.json`](./hooks/hooks.json) | `~/.gemini/config/hooks.json` | 硬拦截 Hook (`hooks/`) | `PreToolUse` (`run_command`) / `PostToolUse` (读写检索工具) | 注册 `hard-gate` 危险命令硬拦截与 `read-loop` 重复读取检测钩子。 |
 | [`hooks/scripts/pretool_guard.ps1`](./hooks/scripts/pretool_guard.ps1) | `~/.gemini/config/scripts/pretool_guard.ps1` | 硬拦截 Hook (`hooks/`) | `PreToolUse`（Windows 下每次 `run_command` 执行前同步触发） | 底层正则两档拦截（block 档恒定 `deny`，confirm 档默认 `deny`、可经可选同目录 `pretool_guard_settings.json` 设为 `force_ask`）：覆盖递归删除（`rm -r`、`Remove-Item -Recurse`、`find -delete`、解释器单行目录删除）、带路径可执行文件、`git -C` 全局选项下的 `reset --hard`/`push --force`/`+refspec`/`clean -fd`/`checkout .`/`restore .`、删注册表/格式化及杀代理断网命令；支持数据引号掩码防误拦（跳过传给 shell 执行或含命令替换的文本），非黑名单默认返回 `allow`（交回宿主审批策略），仅记录标记/故障日志并自动脱敏凭据。 |
 | [`hooks/scripts/pretool_guard.cjs`](./hooks/scripts/pretool_guard.cjs) | `~/.gemini/config/scripts/pretool_guard.cjs` | 硬拦截 Hook (`hooks/`) | `PreToolUse`（macOS / Linux 安装时挂载） | `pretool_guard.ps1` 的 Node 跨平台版：通用规则、两档拦截与 `pretool_guard_settings.json` 配置与 PS 版逐条同步（由 `verify-hook.py` 静态比对校验），另加 17 条 macOS / Linux 的磁盘、代理客户端与网络设置规则；默认返回 `allow` 并对日志做凭据脱敏。 |
 | [`hooks/scripts/read_loop_guard.cjs`](./hooks/scripts/read_loop_guard.cjs) | `~/.gemini/config/scripts/read_loop_guard.cjs` | 硬拦截 Hook (`hooks/`) | `PostToolUse`（默认 `observe`）/ `PreToolUse`（`enforce` 未启用） | 监测同一会话内对未变更文件相同行号区间的重复读取（兼容 `read_file`/`edit_file`/`write_file` 与旧版 `view_file` 等，含省略 `EndLine` 整文件读取及 5MB 日志自动轮转）。默认仅运行在 `observe` 模式；`enforce` 模式标 `NOT_PROVEN`。 |
 | [`hooks/scripts/read_loop_settings.json`](./hooks/scripts/read_loop_settings.json) | `~/.gemini/config/scripts/read_loop_settings.json` | 硬拦截 Hook (`hooks/`) | 被 `read_loop_guard.cjs` 读取 | 配置重复读取检测模式（默认 `"mode": "observe"`，三个 Verified 标志均为 `false`，`enforce` 模式 `NOT_PROVEN`）与重复次数上限（`repeatLimit: 3`）。 |
 | [`hooks/scripts/verify-hook.py`](./hooks/scripts/verify-hook.py) + [`test-cases.txt`](./hooks/scripts/test-cases.txt) | `~/.gemini/config/scripts/` | 硬拦截 Hook (`hooks/`) | 手动或安装时自动执行 | 用含中文路径的真实 UTF-8 载荷对 `pretool_guard.ps1`（194 项）与 `pretool_guard.cjs`（242 项）做全量离线回归校验（含双脚本规则同步比对），验证防漏拦、防误拦、凭据脱敏且 `ERROR-FAILOPEN` 为 `0`。 |
-| [`global/GEMINI.md`](./global/GEMINI.md) | `~/.gemini/GEMINI.md` | Always-on 全局规则 (`global/`) | `always_on`（所有会话自动注入） | 定义人机协作态度、防开盒与路径脱敏铁律（默认不填入系统用户名/Git 账号名）、跨平台用户代理与网络配置严格只读红线、按平台分流的 Shell 偏好（Windows: Git Bash/`pwsh` 7；macOS/Linux: 原生 `zsh`/`bash`）、子代理派工原则与可选共享待办入口（仅在用户配置时生效）。 |
-| [`global/AGENTS.md`](./global/AGENTS.md)（含 [`plugin.json`](./global/plugin.json)） | `~/.gemini/config/plugins/antigravity-core-rules/rules/AGENTS.md` | Always-on 全局规则 (`global/`) | `trigger: always_on` | 全局工程主规则（§1–§15）：规定动作分级（主工作树修改 ≥5 个文件先问再动，`branch`/`share` 隔离 worktree 未合入主分支前豁免并留 Verifier 终审）、`FAST_PATH`/`INVESTIGATION_PATH` 轮次纪律、禁仪式化严谨、停止与资源边界、交付契约、证据真实性、数据保护、范围锁定及按需专项路由。 |
+| [`global/GEMINI.md`](./global/GEMINI.md) | `~/.gemini/GEMINI.md` | Always-on 全局规则 (`global/`) | `always_on`（所有会话自动注入） | 定义人机协作态度、防开盒与路径脱敏铁律（默认不填入系统用户名/Git 账号名）、跨平台用户代理与网络配置严格只读红线、按平台分流的 Shell 偏好（Windows: Git Bash/`pwsh` 7；macOS/Linux: 原生 `zsh`/`bash`）、**删除操作优先移入系统回收站（Recycle Bin / Trash）**、子代理派工原则与可选共享待办入口（仅在用户配置时生效）。 |
+| [`global/AGENTS.md`](./global/AGENTS.md)（含 [`plugin.json`](./global/plugin.json)） | `~/.gemini/config/plugins/antigravity-core-rules/rules/AGENTS.md` | Always-on 全局规则 (`global/`) | `trigger: always_on` | 全局工程主规则（§1–§15）：规定动作分级（主工作树修改 ≥5 个文件先问再动，`branch`/`share` 隔离 worktree 未合入主分支前豁免并留 Verifier 终审；获准删除优先移入系统回收站、禁删或移入回收站根/用户/系统目录）、`FAST_PATH`/`INVESTIGATION_PATH` 轮次纪律、禁仪式化严谨、停止与资源边界、交付契约、证据真实性、数据保护、范围锁定及按需专项路由。 |
 | [`global/THINKING-VISIBILITY.md`](./global/THINKING-VISIBILITY.md) | `~/.gemini/config/plugins/antigravity-core-rules/rules/THINKING-VISIBILITY.md` | Always-on 全局规则 (`global/`) | `trigger: always_on` | 按运行模式区分思考可见性：主会话交互保留每次工具调用前 1–2 句前置判断；对 `/swarm` 并行执行 worker、`flash-verifier`、`research` 等后台子代理，以及明确要求仅输出成稿正文/沉浸式对白的创作类 Skill（如 `chinese-novelist`）或前端 Sidecar 同步协议免除逐次工具前置播报（安全、隐私与数据保护红线照常生效）。 |
 | [`tone/lieflat-less-ai-tone/`](./tone/lieflat-less-ai-tone/skills/lieflat-less-ai-tone/SKILL.md) | `~/.gemini/config/plugins/lieflat-less-ai-tone/` | 文风层 (`tone/`) | 按需加载（创作或润色中文文章/文案/故事、或明确要求去 AI 味时；普通问答不加载） | 基于 283 万字语料统计的 11 条去 AI 味写作规范（与全局规则衔接版），清除宏大拔高、三连排比、翻译腔与连接词泛滥，严守事实与结构守恒（已将引用链接指向上游 GitHub 网页，上游完整仓库见 [`UPSTREAM.md`](./tone/lieflat-less-ai-tone/UPSTREAM.md)）。 |
 | [`tone/humanizer-zh/`](./tone/humanizer-zh/skills/humanizer-zh/SKILL.md) | `~/.gemini/config/plugins/humanizer-zh/` | 文风层 (`tone/`) | 按需加载（编辑或审阅已有中文文章/评论/文档、去除空话与模板化表达时） | 消除已有中文文本的空话、重复与模板腔，严格保留原文事实、确定程度与作者声音（上游仓库见 [`UPSTREAM.md`](./tone/humanizer-zh/UPSTREAM.md)）。 |
@@ -194,7 +217,7 @@ flowchart TD
 | [`skills/research-routing/SKILL.md`](./skills/research-routing/SKILL.md) | `~/.gemini/config/plugins/search-routing/skills/research-routing/SKILL.md` | 按需 Skill (`skills/`) | 触发 `SEARCH-ROUTING` 且需执行外部检索与多源核验时 | 规定双语查询构造、来源三级分类与交叉验证强度（第三方至少 2 独立源）、官方原文抓取与时效 `as-of` 标注 SOP。 |
 | [`skills/safe-network-diagnostics/SKILL.md`](./skills/safe-network-diagnostics/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/safe-network-diagnostics/SKILL.md` | 按需 Skill (`skills/`) | 网络连通性排查、代理状态检查、DNS/端口探测或接口报错诊断时 | 固化跨平台用户代理只读红线，提供 Windows / macOS / Linux 三端只读代理查询、端口监听、DNS/网卡、大包/`5m0s` 超时假性断网鉴别与 Hydrogen 过滤器脱敏（禁原地重试）SOP。 |
 | [`skills/multi-agent-orchestrator/SKILL.md`](./skills/multi-agent-orchestrator/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/multi-agent-orchestrator/SKILL.md` | 按需 Skill (`skills/`) | 子代理分工、`/swarm`（`/teamwork`）并行协作、派 Flash 干只读验证/脏活、跨模块检索、隔离实验或跨端 MCP 协同任务时 | 规范主会话上下文保护、4c/4a 配额与档位分流、Hydrogen 隐式前缀缓存批处理、`/swarm` 并行互斥写入边界与隔离 worktree 批量修改豁免、施工/只读代理分档并发上限、重型构建子进程硬上限与无头 CLI / SSE 流式防坑纪律。 |
-| [`skills/client-maintenance/SKILL.md`](./skills/client-maintenance/SKILL.md) | `~/.gemini/config/skills/client-maintenance/SKILL.md`（及可选 `<workspace>/.agents/skills/`） | 按需 Skill (`skills/`) | 清理 Antigravity 缓存、维护客户端存储空间或归档陈旧历史会话时 | 执行 7 天活跃会话与当前会话白名单保护、14 天以上陈旧会话压缩归档至 `_archives/` 并校验、临时渲染缓存安全释放及 Hydrogen 过滤器脱敏。 |
+| [`skills/client-maintenance/SKILL.md`](./skills/client-maintenance/SKILL.md) | `~/.gemini/config/skills/client-maintenance/SKILL.md`（及可选 `<workspace>/.agents/skills/`） | 按需 Skill (`skills/`) | 清理 Antigravity 缓存、维护客户端存储空间或归档陈旧历史会话时 | 执行 7 天活跃会话与当前会话白名单保护、14 天以上陈旧会话压缩归档至 `_archives/` 并校验、临时渲染缓存安全释放（适配 `v2.35.0` 起默认无限保留本地会话历史带来的磁盘增长）。 |
 | [`skills/docx-delivery/`](./skills/docx-delivery/skills/docx-delivery/SKILL.md) | `~/.gemini/config/plugins/docx-delivery/` | 按需 Skill (`skills/`) | 用户要求将 Markdown/文本/报告转换为可编辑的 Word (`.docx`) 成品时 | 提供两条实战验证的转换链（无图版 `md2docx_one.py` / 带图版 `md2docx_img.py`）、防覆盖保护与 `validate_docx.py` 校验；区分既有文本原样转换与 Agent（如 Carbon）撰稿的对外文档交付（转 `.docx` 前默认串联 `humanizer-zh` 或交由 Argon 润色）。 |
 | [`skills/chinese-novelist/`](./skills/chinese-novelist/SKILL.md) | `~/.gemini/config/skills/chinese-novelist/`（及可选 `<workspace>/.agents/skills/`） | 按需 Skill (`skills/`) | 用户要求分章节创作中文中长篇小说（10–50 章）或续写小说项目时 | 与全局规则衔接的小说创作入口（已将子文档链接改为上游 GitHub 完整链接）：覆盖 4c/4a 模型分工、分块落盘、`$]` 解码边界清洗、设定集终态隔离硬账本、真实外参核验及跨章钩子同步回修。 |
 | [`agents/flash-verifier.md`](./agents/flash-verifier.md) | `~/.gemini/config/plugins/antigravity-core-rules/agents/flash-verifier.md` | 按需全局 Subagent (`agents/`) | `invoke_subagent(TypeName="flash-verifier")`（跑轻量扫描、核对哈希、筛长日志时委派） | 全局只读验证专员定义（YAML 保持 `model: flash` 四档枚举之一，强制纯只读、单条回复 ≤40 行、符号 grep 实存检验与反作弊断言扫描、Hydrogen 中性动词脱敏；需真跑 `Gemini 4 Hydrogen` 做异构只读复核时改走 `swarm` 显式指定 `gemini-4-hydrogen-high`）。 |
@@ -283,8 +306,8 @@ flowchart TD
     - **现行推荐：`Gemini 4 Hydrogen`**（默认思考档 `gemini-4-hydrogen-high`，淘汰 `Gemini 3.8 Flash / 3.8f`）。实测宿主事实（`VERIFIED`）：`/swarm` 已在线提供 `gemini-4-hydrogen-low/medium/high/xhigh` 四档并可直接拉起真跑（模型目录在线可用性 `VERIFIED`，长周期高并发压测 `NOT_PROVEN`）；而 `agents/*.md` 头受限于 `ParseModelTier` 仅接受四档枚举（`inherit` / `flash_lite` / `flash` / `pro`），且服务端 `ModelTierConfig` 当前仍将 `flash`（及 `pro`）下发为 `gemini-3.8-flash-tiered`，故需要真跑 Hydrogen 做异构独立复核时须改走 `swarm` 显式指定 `gemini-4-hydrogen-high`。
     - **历史实测基线：`Gemini 3.8 Flash`**（`High` / `model: flash` 3.8f）：此前长期承担高频只读扫描、SHA-256 哈希核对、长篇日志筛查与广度代码搜索的实测基线模型。
 - **已做上线初期适配（单会话基础适配 `VERIFIED`；长周期压测 `NOT_PROVEN`）**：
-  - **Gemini 4 Carbon**（`High` / `Medium` / `Low`，2026-11-10 面向 Ultra 开放）：已基于上线初期的会话实测与模型特性完成 4c/4n 配额分流、`BidiGenerateContent` 分块落盘收紧、UI 容器嵌套密度约束及 `/swarm` 角色分层规则适配，并针对 2026-11 中旬社区抓包复现的工具轮零思考跳读、Hydrogen 安全过滤器误拦与前缀缓存失配、`5m0s` 流空闲超时、256K 压缩防损及高压测试作弊/同族自审盲区内置专项护栏（基础会话运行 `VERIFIED`）；跨数小时的长周期 `/swarm` 多代理高并发压测与新护栏跨会话极端负载规避率仍属 `NOT_PROVEN`。
-  - **Gemini 4 Neon**（`Low` / `Medium` / `High` / `XHigh`）：2026-11 起基本取代 `Argon` 承担常规单模块施工与高频问答，规则内 `4c/4a` 分流已改为 `4c/4n`（长周期压测 `NOT_PROVEN`）。
+  - **Gemini 4 Carbon**（`High` / `Medium` / `Low`，2026-11-10 面向 Ultra 开放）：已基于上线初期的会话实测与模型特性完成 4c/4n 配额分流、`BidiGenerateContent` 分块落盘收紧、UI 容器嵌套密度约束及 `/swarm` 角色分层规则适配，并针对工具轮零思考跳读、Hydrogen 前缀缓存失配及高压测试作弊/同族自审盲区内置专项护栏（基础会话运行 `VERIFIED`）；跨数小时的长周期 `/swarm` 多代理高并发压测与新护栏跨会话极端负载规避率仍属 `NOT_PROVEN`。
+  - **Gemini 4 Neon**（`Low` / `Medium` / `High` / `XHigh`，自 Antigravity `v2.34.0` 起随 `Orchestrator (Neon)` 向符合条件的付费消费者方案开放）：2026-11 起基本取代 `Argon` 承担常规单模块施工与高频问答，规则内 `4c/4a` 分流已改为 `4c/4n`（单会话日常运行 `VERIFIED`，长周期压测 `NOT_PROVEN`）。
 - **理论上兼容，未在本机实测（`NOT_PROVEN`）**：
   - Gemini 3.1 Pro、Claude Sonnet 4.6 / Opus 4.6、GPT-5.4 / Codex 等其他支持 Rules / Skills / Lifecycle Hooks 协议的同类模型。
 
@@ -292,36 +315,36 @@ flowchart TD
 
 ## 官方原生 Orchestrator 与 `/swarm` 和本仓库的定位区别（互补而非替代）
 
-随着 Google Antigravity 推出 [Gemini 4 Hydrogen 与 Orchestrator](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity/) 以及 [Gemini 4 Carbon 与 `/swarm`](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity/)，IDE 原生具备了在 Gemini 4 系列内部动态切分「规划与执行」的能力。**本仓库与官方新特性是互补关系，而非替代关系**：官方 Orchestrator 管「模型怎么省流切分」，本仓库管「Agent 在 Windows 真机上怎么不闯祸、上下文怎么分层、跨生态怎么交接」。
+随着 Google Antigravity 推出 [Gemini 4 Hydrogen 与 Orchestrator](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity/)、[Gemini 4 Carbon 与 `/swarm`](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity/)，以及 `v2.34.0`–`v2.35.2`（as-of `2026-11-26`）陆续上线 **`Gemini 4 Neon` 与 `Orchestrator (Neon)`**、默认 `High` 思考档起步、回合中切模型（供 `/btw` 与追问使用）、默认无限本地会话历史以及桌面端原生插件级 `hooks.json`，IDE 已具备成熟的 Gemini 4 家族内部规划/执行分流能力。**本仓库与官方新特性是互补关系，而非替代关系**：官方 Orchestrator 管「模型怎么省流切分」，本仓库管「Agent 在本机真机上怎么不闯祸、删文件进回收站留回滚、上下文怎么分层、跨生态怎么交接」。
 
-| 对比维度 | 官方原生 [Orchestrator](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity/) & [`/swarm`](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity/) | 本仓库 `antigravity-agent-rules`（`GEMINI.md` / `AGENTS.md` / `dsh-bridge`） |
+| 对比维度 | 官方原生 Orchestrator（Carbon/Hydrogen 与 `v2.34.0+` Neon）& `/swarm` | 本仓库 `antigravity-agent-rules`（`antigravity-hard-gate` / `GEMINI.md` / `AGENTS.md` / `dsh-bridge`） |
 | :--- | :--- | :--- |
-| **核心职责** | 在单会话内由 [Gemini 4 Carbon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/) 负责只读探索与规划，把常规改码与测试动态分流给 [Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) 执行（官方实测平均省 24% 配额、提速 19%）。 | 提供 Windows 本地环境防坑规范、绕过 24KB 限制的分层规则注入、Hooks 权限拦截审计，以及跨模型工程交接契约。 |
-| **模型覆盖范围** | 仅限 Google 原生 Gemini 4 Carbon 与 Hydrogen 内部协同。 | 支持通过 `dsh-bridge` / [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew) MCP 跨生态调度 Gemini 4、Claude、Codex、DeepSeek 等异构 Headless Agent。 |
-| **环境与安全护栏** | 依赖 IDE 默认沙箱策略（[Google Antigravity 特性说明](https://antigravity.google/docs/features/)）。 | 强制约束 Windows 路径与编码兼容、PowerShell 命令防呆、Git Worktree 隔离规范与敏感操作拦截。 |
+| **核心职责** | 在单会话内动态切分规划与执行模型（Carbon/Neon 规划 + Hydrogen/Neon 执行），`v2.35.0` 起默认 `High` 档起步，`v2.35.2` 支持回合中切模型。 | 提供跨平台进程级 Hook 原生插件（防强删/防断网/防丢代码）、回收站优先删除、分层按需规则注入与跨模型工程交接契约。 |
+| **模型覆盖范围** | 仅限 Google 原生 Gemini 4 系列内部协同。 | 支持通过 `dsh-bridge` / [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew) MCP 跨生态调度 Gemini 4、Claude、Codex、DeepSeek 等异构 Headless Agent。 |
+| **环境与安全护栏** | 依赖 IDE 默认权限/沙箱策略（[Google Antigravity 特性说明](https://antigravity.google/docs/features/)）。 | 强制约束三端路径与编码兼容、PowerShell/Unix 命令防呆、Git Worktree 隔离规范与插件/全局双态 Hook 硬拦截。 |
 
 ### 推荐搭配方式
 
-- **日常单会话开发（推荐 Google AI Ultra 用户）**：直接在模型下拉菜单勾选 **Orchestrator**，并挂载本仓库的 `global/GEMINI.md` 与 Hooks。由官方 Orchestrator 自动完成 Carbon 与 Hydrogen 的省流切换，由本仓库保障 Windows 终端兼容与代码规范。
-- **跨模型异构编排 / 复杂多 Worktree 流水线**：需要调用外部 Claude / Codex / DeepSeek 协同验证，或执行严格的自定义多 Worktree 验收流程时，启用本仓库的 `global/AGENTS.md` + `dsh-bridge` MCP（或开箱即用的社区版 [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew)，可将轻量执行节点默认后端升级为 Gemini 4 Hydrogen）。
+- **日常单会话开发**：直接在模型下拉菜单勾选 **Orchestrator**（Carbon 或 Neon），并挂载本仓库的 `antigravity-hard-gate` 原生插件与 `global/GEMINI.md` 规则层。由官方 Orchestrator 自动完成省流切换，由本仓库保障本地命令安全、回收站可恢复删除与上下文卫生。
+- **跨模型异构编排 / 复杂多 Worktree 流水线**：需要调用外部 Claude / Codex / DeepSeek 协同验证，或执行严格的自定义多 Worktree 验收流程时，启用本仓库的 `global/AGENTS.md` + `dsh-bridge` MCP（或开箱即用的社区版 [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew)）。
 
-> 以上搭配结论引自官方发布说明，本机尚未对「Orchestrator + 本仓库规则」组合做长周期实测（`NOT_PROVEN`）；Gemini 4 Carbon 的适配现状见上节。
+> 以上搭配结论基于官方发布说明（as-of `2026-11-26`），本机尚未对「Orchestrator + 本仓库规则」组合做长周期实测（`NOT_PROVEN`）。
 
 <details>
 <summary>点击展开：English version</summary>
 
-With the release of [Gemini 4 Hydrogen and Orchestrator](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity/) alongside [Gemini 4 Carbon and `/swarm`](https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity/), Google Antigravity now provides built-in multi-model routing within the Gemini 4 family. **`antigravity-agent-rules` is designed to complement—not conflict with—these native capabilities.**
+With Google Antigravity's native Orchestrator (Carbon/Hydrogen and `v2.34.0+` **Gemini 4 Neon**), `/swarm`, unlimited local conversation history (`v2.35.0`), mid-turn model switching (`v2.35.2`), and desktop plugin-level `hooks.json`, the host handles intra-family model routing out of the box. **`antigravity-agent-rules` complements—rather than conflicts with—these native capabilities.**
 
-| Dimension | Native Orchestrator & `/swarm` | `antigravity-agent-rules` (`GEMINI.md` / `AGENTS.md` / `dsh-bridge`) |
+| Dimension | Native Orchestrator (Carbon / Neon / Hydrogen) & `/swarm` | `antigravity-agent-rules` (`antigravity-hard-gate` / `GEMINI.md` / `AGENTS.md` / `dsh-bridge`) |
 | :--- | :--- | :--- |
-| **Core Focus** | Dynamic intra-session model switching between [Gemini 4 Carbon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/) (planning) and [Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) (execution), saving ~24% quota and running ~19% faster on Terminal-Bench 4.1. | Windows-tailored engineering guardrails, 24KB layered context injection, Hook-based permission auditing, and cross-provider headless orchestration. |
-| **Model Ecosystem** | Exclusively within Google's native Gemini 4 Carbon and Hydrogen pipeline. | Cross-ecosystem orchestration across Gemini 4, Claude, Codex, and DeepSeek via `dsh-bridge` / [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew) MCP and structured handoff contracts. |
-| **Safety & OS Guardrails** | Relies on default IDE sandbox behavior ([Google Antigravity Docs](https://antigravity.google/docs/features/)). | Enforces Windows path/encoding rules, PowerShell safety checks, git worktree isolation, and Hook-level command interception. |
+| **Core Focus** | Dynamic intra-session planning/execution model routing inside the Gemini 4 family (`High` default effort in `v2.35.0`, mid-turn switching in `v2.35.2`). | Cross-platform native Hook plugin (`PreToolUse` command safety gate with `PLUGIN_DATA`), Recycle Bin / Trash-first deletion, layered context injection, and cross-provider handoff contracts. |
+| **Model Ecosystem** | Exclusively within Google's native Gemini 4 family. | Cross-ecosystem orchestration across Gemini 4, Claude, Codex, and DeepSeek via `dsh-bridge` / [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew) MCP and structured handoff contracts. |
+| **Safety & OS Guardrails** | Relies on default IDE permissions and sandbox behavior ([Google Antigravity Docs](https://antigravity.google/docs/features/)). | Enforces cross-platform shell/encoding hygiene, git worktree isolation, proxy/network read-only protection, and deterministic Hook interception. |
 
 #### Recommended Workflows
 
-* **Daily Single-Session Development (Recommended for Google AI Ultra)**: Select **Orchestrator** in the Antigravity model selector and load `global/GEMINI.md` + Hooks from this repository. Let native Orchestrator handle Carbon-to-Hydrogen step offloading while this repository enforces Windows terminal safety, coding standards, and context hygiene.
-* **Cross-Model & Multi-Worktree Engineering Pipelines**: Enable `global/AGENTS.md` + `dsh-bridge` MCP (or the community [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew)) when dispatching tasks to external headless agents (Claude, Codex, DeepSeek) or enforcing strict multi-worktree verification rules beyond native Gemini 4 Hydrogen worker loops.
+* **Daily Single-Session Development**: Select **Orchestrator** in Antigravity and install the `antigravity-hard-gate` plugin alongside `global/GEMINI.md`. Let native Orchestrator handle model offloading while this repository enforces local command safety, reversible deletions, and context hygiene.
+* **Cross-Model & Multi-Worktree Engineering Pipelines**: Enable `global/AGENTS.md` + `dsh-bridge` MCP (or [`ZSeven-W/dsh-crew`](https://github.com/ZSeven-W/dsh-crew)) when dispatching tasks to external headless agents (Claude, Codex, DeepSeek) or enforcing strict multi-worktree verification rules.
 
 </details>
 
@@ -330,9 +353,11 @@ With the release of [Gemini 4 Hydrogen and Orchestrator](https://antigravity.goo
 ## 已知限制
 
 1. 宿主操作系统与平台差异：
-   - Windows、macOS、Linux 三端均支持全量 5 层部署与卸载（Windows 使用 `install.ps1` + `pretool_guard.ps1`，macOS / Linux 使用 `./install.sh` + `pretool_guard.cjs`）。`rules/WINDOWS-RELEASE.md` 属于按需触发（`trigger: model_decision`）的 Windows 交付物专项规则，在 macOS / Linux 常规开发中不会加载。
+   - Windows、macOS、Linux 三端均支持全量 5 层部署与卸载（默认全局模式：Windows 使用 `install.ps1` + `pretool_guard.ps1`，macOS / Linux 使用 `./install.sh` + `pretool_guard.cjs`；原生插件模式：`plugins/antigravity-hard-gate/` 或 `-HookPlugin` / `--hook-plugin` 统一运行 `pretool_guard.cjs`，需 Node.js >= 18）。`rules/WINDOWS-RELEASE.md` 属于按需触发（`trigger: model_decision`）的 Windows 交付物专项规则，在 macOS / Linux 常规开发中不会加载。
+   - 原生插件 `plugins/antigravity-hard-gate/` 在 Windows 桌面端 `2.35.1` 新会话真机实测通过（`VERIFIED`，含 `PLUGIN_DATA` 落盘与 `PreToolUse` `deny`）；但 **macOS 下从 Dock 启动桌面端直接通过 `agy plugin install` 运行裸 `node ./scripts/pretool_guard.cjs` 时是否一定命中 `PATH`** 尚未在 macOS 真机复核（`NOT_PROVEN`），macOS 用户如遇 `node` 未找到请用 `./install.sh --hook-plugin` 自动改写绝对 Node 路径。独立 Antigravity IDE 目前仍需使用全局 `~/.gemini/config/hooks.json`。
+   - 新装或更新插件级 `hooks.json` 仅对**之后新建的会话**生效（已开启的旧会话维持启动时的钩子列表，`VERIFIED`）。
 2. Hook 默认决策与离线自检边界：
-   - `pretool_guard.ps1` / `pretool_guard.cjs` 对未命中黑名单命令默认返回 `{"decision":"allow"}`（交回宿主审批策略），可在 `pretool_guard_settings.json` 中按需改为 `ask`。经对照 Antigravity 在线文档（`antigravity.google/docs/hooks`）6 值定义与 Windows 桌面端 `2.31.0` `language_server.exe` 二进制及真机实测（`VERIFIED`）：`allow` 在 Turbo 策略下直接放行、在 Ask-First 策略下交回宿主审批（真正替用户在 Ask-First 下自动批准的是 `auto_approve`），而 `ask` 会强制触发确认弹窗。`force_ask` 在 `/swarm` 后台 Worker 等无人应答场景下的宿主行为尚未逐一验证（`NOT_PROVEN`）。`verify-hook.py` 仅对脚本本体做标准输入回归测试，安装后请按上文说明在客户端内触发一次受控拦截以确认宿主挂载生效。
+   - `pretool_guard.ps1` / `pretool_guard.cjs` 对未命中黑名单命令默认返回 `{"decision":"allow"}`（交回宿主审批策略），可在 `PLUGIN_DATA` 或脚本同目录的 `pretool_guard_settings.json` 中按需改为 `ask`。经对照 Antigravity 在线文档（`antigravity.google/docs/hooks`）6 值定义与 Windows 桌面端宿主二进制及真机实测（`VERIFIED`）：`allow` 在 Turbo 策略下直接放行、在 Ask-First 策略下交回宿主审批（真正替用户在 Ask-First 下自动批准的是 `auto_approve`），而 `ask` 会强制触发确认弹窗。`force_ask` 在 `/swarm` 后台 Worker 等无人应答场景下的宿主行为尚未逐一验证（`NOT_PROVEN`）。`verify-hook.py` 仅对脚本本体做标准输入回归测试，安装后请按 [`ACCEPTANCE.md`](./ACCEPTANCE.md) 在新会话内触发一次受控拦截以确认宿主挂载生效。
    - 黑名单仍是正则。`verify-hook.py` 的 `TIER_CORPUS` 末尾列出了当前**不会**被标记的破坏性命令（`git branch -D`、经变量间接调用的 `rm`、`[IO.Directory]::Delete`、`rsync --delete`、`truncate`、`mv` 到别处、`docker system prune`、以及任何脚本文件内部的删除）。
 3. `read_loop_guard.cjs` 的 `enforce` 拦截模式尚未验证（`NOT_PROVEN`）：
    - `read_loop_guard.cjs` 当前默认保持 `"mode": "observe"`（仅在 `PostToolUse` 记录重复读取诊断，不阻断工具调用）；`read_loop_settings.json` 中的三个 Verified 标志均为 `false`，且 `hooks.json` 中 `read-loop-enforcement` 默认为 `"enabled": false`。

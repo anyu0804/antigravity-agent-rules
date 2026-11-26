@@ -22,14 +22,16 @@
 #      confirm - destructive but sometimes intended (rm -r build, git reset
 #                --hard, stopping a proxy client). Answered with confirmDecision,
 #                which defaults to "deny" so nothing changes until the user opts in.
-#   3. SETTINGS. Optional pretool_guard_settings.json next to this script:
+#   3. SETTINGS & DATA DIR. When running inside an installed Antigravity plugin,
+#      the host injects PLUGIN_DATA for persistent logs and user settings.
+#      Otherwise falls back to this script's directory. Optional
+#      pretool_guard_settings.json (in PLUGIN_DATA or next to this script):
 #        { "defaultDecision": "allow" | "ask",
 #          "confirmDecision": "deny" | "force_ask" | "ask",
 #          "logAll": false }
-#      Environment variables win over the file: AGY_HOOK_DEFAULT_DECISION,
-#      AGY_HOOK_CONFIRM_DECISION, AGY_HOOK_LOG_ALL. AGY_HOOK_SETTINGS points at
-#      a different settings file. A missing, unreadable or invalid file, and
-#      any unknown value, fall back to the defaults ("allow" / "deny").
+#      Precedence: env vars (AGY_HOOK_DEFAULT_DECISION / AGY_HOOK_CONFIRM_DECISION
+#      / AGY_HOOK_LOG_ALL) > AGY_HOOK_SETTINGS > PLUGIN_DATA/pretool_guard_settings.json
+#      > <scriptDir>/pretool_guard_settings.json > strict defaults ("allow" / "deny").
 #      The file exists because a GUI-launched host does not inherit the
 #      environment of the user's shell.
 #   4. WHAT "allow" AND "ask" MEAN IS DECIDED BY THE HOST, not by this script.
@@ -54,15 +56,25 @@ try {
     [System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
 } catch { }
 
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$logFile   = Join-Path $scriptDir 'hook_log.jsonl'
-$stateDir  = Join-Path $scriptDir 'state'
+$scriptDir     = Split-Path -Parent $MyInvocation.MyCommand.Path
+$pluginDataDir = if ([string]::IsNullOrWhiteSpace($env:PLUGIN_DATA)) { '' } else { $env:PLUGIN_DATA.Trim() }
+$dataDir       = if ($pluginDataDir) { $pluginDataDir } else { $scriptDir }
+$logFile       = Join-Path $dataDir 'hook_log.jsonl'
+$stateDir      = Join-Path $dataDir 'state'
 
-# --- settings: environment variable first, then the settings file, then the
-#     strict default. A missing or invalid file leaves $settings empty. --------
+# --- settings: environment variable first, then AGY_HOOK_SETTINGS / PLUGIN_DATA /
+#     script directory settings file, then strict defaults. ----------------------
 $settingsPath = $env:AGY_HOOK_SETTINGS
 if ([string]::IsNullOrWhiteSpace($settingsPath)) {
-    $settingsPath = Join-Path $scriptDir 'pretool_guard_settings.json'
+    if ($pluginDataDir) {
+        $pluginSettingsPath = Join-Path $pluginDataDir 'pretool_guard_settings.json'
+        if (Test-Path -LiteralPath $pluginSettingsPath -PathType Leaf) {
+            $settingsPath = $pluginSettingsPath
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($settingsPath)) {
+        $settingsPath = Join-Path $scriptDir 'pretool_guard_settings.json'
+    }
 }
 $settings = $null
 try {
@@ -100,6 +112,10 @@ if ([string]::IsNullOrEmpty($env:AGY_HOOK_LOG_ALL)) {
 }
 
 function Write-Utf8NoBom([string]$Path, [string]$Text, [bool]$Append) {
+    $parentDir = Split-Path -Parent $Path
+    if (-not [string]::IsNullOrWhiteSpace($parentDir) -and (-not (Test-Path -LiteralPath $parentDir))) {
+        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    }
     $enc = New-Object System.Text.UTF8Encoding($false)
     if ($Append) {
         [System.IO.File]::AppendAllText($Path, $Text, $enc)

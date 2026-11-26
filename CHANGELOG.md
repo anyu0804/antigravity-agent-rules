@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.4.0] - 2026-11-26
+
+原生 Hook 插件化（`plugins/antigravity-hard-gate`）、`PLUGIN_DATA` 持久化、跨平台回收站优先删除规范及 Antigravity `v2.34.0`–`v2.35.2` 现状对齐（`global/plugin.json` 与 `plugins/antigravity-hard-gate/plugin.json` 升至 `1.4.0`）：
+
+- **新增独立原生 Hook 插件 `plugins/antigravity-hard-gate/`**：
+  - 随着 Antigravity 桌面端（App）与 `agy` CLI 正式支持插件根目录 `hooks.json` 与 `./scripts` 相对路径，将底层安全门禁打包为可独立安装的原生插件（含 `plugin.json`、`hooks.json`、`assets/logo.svg`、`README.md` 及与 `hooks/scripts/` 逐字节同步的 `pretool_guard.cjs`、`read_loop_guard.cjs`、`read_loop_settings.json`），支持 `agy plugin install https://github.com/anyu0804/antigravity-agent-rules/tree/main/plugins/antigravity-hard-gate` 与桌面端 **Customizations > Installed** 一键开关。
+  - 插件内钩子顶层键采用独立命名空间（`antigravity-hard-gate`、`antigravity-read-loop-efficiency`、`antigravity-read-loop-enforcement`），避免与用户全局 `hooks.json` 撞键。
+- **守卫脚本全面支持宿主 `PLUGIN_DATA` 持久化目录（`hooks/scripts/pretool_guard.cjs`、`pretool_guard.ps1`、`read_loop_guard.cjs`）**：
+  - 宿主注入 `PLUGIN_DATA` 时，审计日志（`hook_log.jsonl`）、重复读取诊断日志（`read_loop_log.jsonl`）与状态目录（`state/`）自动落盘至 `PLUGIN_DATA`（目录不存在时自动创建），确保插件更新/重装零丢失且插件代码目录零运行时写入；未设置 `PLUGIN_DATA` 时完全回退脚本同目录，向后兼容全局安装。
+  - 配置读取优先级：`AGY_HOOK_*` 环境变量 > `AGY_HOOK_SETTINGS` > `$PLUGIN_DATA/pretool_guard_settings.json` > 脚本同目录 `pretool_guard_settings.json` > 默认值（`allow` / `deny`）；`read_loop_guard.cjs` 在空 `PLUGIN_DATA` 下自动回退读取插件自带 `read_loop_settings.json`。
+  - 扩充 `hooks/scripts/verify-hook.py`：新增 Section 7B（`PLUGIN_DATA` 自动建目录、日志落盘、配置优先级及 `read_loop_guard` 回退校验）与 Section 8 插件逐字节同步和清单校验（套件规模：PS 守卫 **202 项**、Node 守卫 **251 项**）。
+- **双端安装/卸载器新增 `-HookPlugin` / `--hook-plugin` 模式（`install.ps1`、`uninstall.ps1`、`install.sh`、`hooks/unix/hooks-installer.mjs`）**：
+  - 支持将 Hook 层以 `antigravity-hard-gate` 插件形态部署（可与 `-HookOnly` / `--hook-only` 组合），安装时自动备份并剥离全局 `~/.gemini/config/hooks.json` 中的旧同名键（保留用户自定义其他钩子，防止同类钩子串行跑两遍），macOS / Linux 下同步将插件内 `node` 命令改写为绝对 Node 路径；默认全局模式保持完全向后兼容，检测到同名插件共存时打印防双跑提示；卸载器按 `manifest.json` 的 `mode` + `hookMode` 完整还原。
+- **规则与文档同步（遵守 `RULE-MAINTENANCE.md` §14，不引入个人 Ultra 配额口径）**：
+  - `global/GEMINI.md` 与 `global/AGENTS.md`（§1 / §9）：新增跨平台「**删除操作优先进回收站（Recycle Bin / Trash）**」条款（Windows 用 `pwsh` `.NET SendToRecycleBin`，macOS / Linux 用 `trash` / `gio trash` / `trash-put`），同时保留一键恢复回滚点与防 `pretool_guard` 硬拦死锁，并将禁删红线收紧为「禁止删除或移入回收站根目录、用户目录、系统目录」。
+  - `skills/client-maintenance/SKILL.md`：补充说明自 Antigravity 桌面端 `v2.35.0` 起默认无限保留本地会话历史（不再 500 条自动裁剪）。
+  - `README.md` & `ACCEPTANCE.md`：刷新 `v2.34.0`–`v2.35.2` 官方能力对照（`Gemini 4 Neon`、`Orchestrator (Neon)`、默认 `High` 档、回合中切模型、桌面端插件 `hooks.json`），新增宿主集成验收规程 [`ACCEPTANCE.md`](./ACCEPTANCE.md)；`.gitignore` 补充忽略 `read_loop_log.jsonl*`。
+- **验证状态（严格区分层级）**：
+  - `agy plugin validate --strict ./plugins/antigravity-hard-gate`（`agy 1.5.15`）：0 error / 0 warning / 0 note，`hooks 3`（`VERIFIED`）。
+  - 离线脚本回归：`verify-hook.py --guard ps` 202/202、`--guard node` 251/251（`ERROR-FAILOPEN: 0`，含 `PLUGIN_DATA` 与字节同步校验，`VERIFIED`）；`install.ps1` / `uninstall.ps1` / `pretool_guard.ps1` 纯 ASCII 校验通过（`VERIFIED`）。
+  - 隔离沙盒实跑：Windows PowerShell 5.1（`-HookOnly -HookPlugin`、`Full -HookPlugin`、默认全局模式及卸载还原）与 Node `hooks-installer.mjs`（`--hook-plugin`、`--hook-only --hook-plugin` 及卸载还原）全部实测通过（`VERIFIED`）。
+  - **Windows 桌面端 `2.35.1` 真机宿主探针（`VERIFIED`）**：经真实 `agy plugin install` 安装并在 2.35.1 内新建独立会话执行无副作用 `networksetup` 探针（仅命中插件 `pretool_guard.cjs`、不命中全局 `pretool_guard.ps1`），确认无需重启客户端即在新会话触发 `PreToolUse` `deny` 硬拦截，且宿主真实注入 `PLUGIN_DATA` 将 `hook_log.jsonl` 写入 `~/.gemini/antigravity/plugin_data/antigravity-hard-gate/`（插件 `scripts/` 目录零写入）；同时实证已开启的旧会话不热加载新装插件钩子。
+  - **未验证项（`NOT_PROVEN`）**：macOS 下从 Dock 启动桌面端直接跑 `agy plugin install` 的裸 `node` 命令能否稳定命中 `PATH`（Windows 无法替代验证，macOS 用户建议用 `./install.sh --hook-plugin` 改写绝对路径）；`force_ask` 在无人值守 `/swarm` Worker 下的行为与 `read_loop_guard` `enforce` 模式继续标 `NOT_PROVEN`。
+
 ## [1.3.9] - 2026-11-23
 
 规则一致性与过时条款清理，不新增约束（`global/plugin.json` 升至 `1.3.9`）：

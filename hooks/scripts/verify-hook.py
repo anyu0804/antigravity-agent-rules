@@ -48,7 +48,14 @@ STATE = os.path.join(HERE, "state")
 PASS_DECISION = "allow"
 TMP = tempfile.mkdtemp(prefix="agy-hook-selftest-")
 NO_SETTINGS = os.path.join(TMP, "absent.json")
-ENV_KEYS = ("AGY_HOOK_DEFAULT_DECISION", "AGY_HOOK_CONFIRM_DECISION", "AGY_HOOK_LOG_ALL")
+_UNSET_SETTINGS = object()
+ENV_KEYS = (
+    "AGY_HOOK_DEFAULT_DECISION",
+    "AGY_HOOK_CONFIRM_DECISION",
+    "AGY_HOOK_LOG_ALL",
+    "AGY_HOOK_SETTINGS",
+    "PLUGIN_DATA",
+)
 
 
 def pick_guard():
@@ -98,7 +105,8 @@ def call_guard(payload_obj, settings=None, extra_env=None):
     env = os.environ.copy()
     for key in ENV_KEYS:
         env.pop(key, None)
-    env["AGY_HOOK_SETTINGS"] = settings_file(settings)
+    if settings is not _UNSET_SETTINGS:
+        env["AGY_HOOK_SETTINGS"] = settings_file(settings)
     env.update(extra_env or {})
     proc = subprocess.run(
         GUARD_CMD,
@@ -421,6 +429,39 @@ def compare_guards():
     bad = sorted({b for b in ps1_bytes if b > 127})
     static_check("pretool_guard.ps1 is pure ASCII", not bad, "non-ASCII bytes present")
 
+    plugin_dir = os.path.normpath(os.path.join(HERE, "..", "..", "plugins", "antigravity-hard-gate"))
+    if os.path.isdir(plugin_dir):
+        sync_files = ("pretool_guard.cjs", "read_loop_guard.cjs", "read_loop_settings.json")
+        drift = []
+        for fname in sync_files:
+            src_f = os.path.join(HERE, fname)
+            dst_f = os.path.join(plugin_dir, "scripts", fname)
+            if not (os.path.isfile(src_f) and os.path.isfile(dst_f)):
+                drift.append(fname + " (missing)")
+                continue
+            with open(src_f, "rb") as fa, open(dst_f, "rb") as fb:
+                if fa.read() != fb.read():
+                    drift.append(fname)
+        static_check("plugin scripts byte-synced with hooks/scripts", not drift, "differ: " + ", ".join(drift))
+
+        try:
+            with open(os.path.join(plugin_dir, "plugin.json"), encoding="utf-8") as fh:
+                pj = json.load(fh)
+            with open(os.path.join(plugin_dir, "hooks.json"), encoding="utf-8") as fh:
+                hj = json.load(fh)
+            pj_ok = pj.get("name") == "antigravity-hard-gate" and bool(pj.get("version"))
+            hg_cmd = hj.get("antigravity-hard-gate", {}).get("PreToolUse", [{}])[0].get("hooks", [{}])[0].get("command", "")
+            rl_cmd = hj.get("antigravity-read-loop-efficiency", {}).get("PostToolUse", [{}])[0].get("hooks", [{}])[0].get("command", "")
+            hj_ok = (
+                "./scripts/pretool_guard.cjs" in hg_cmd
+                and "./scripts/read_loop_guard.cjs" in rl_cmd
+                and "antigravity-read-loop-enforcement" in hj
+            )
+            static_check("plugin manifest & hooks.json valid", pj_ok and hj_ok,
+                         "plugin.json or hooks.json schema mismatch")
+        except Exception as exc:
+            static_check("plugin manifest & hooks.json valid", False, repr(exc))
+
 
 def main():
     for path in (LOG, os.path.join(STATE, "")):
@@ -640,6 +681,64 @@ def main():
     check("redaction: URI, -u, header, -p, AKIA",
           'curl -u admin:uPass99 -H "X-API-Key: hdrSecret99" postgres://dbuser:pgPass99@localhost/db && mysql -uroot -pmyPass99 && AWS_ID=AKIAIOSFODNN7EXAMPLE rm -r build',
           "deny", conversation="s7-redact")
+
+    print()
+    print("=" * 78)
+    print("SECTION 7B  PLUGIN_DATA persistence and settings precedence")
+    print("=" * 78)
+    pdata_new = os.path.join(TMP, "plugin-data-new", "nested")
+    check("PLUGIN_DATA: auto-creates dir & blocks", "rm -r build", "deny",
+          conversation="s7b-a", settings=None, extra_env={"PLUGIN_DATA": pdata_new})
+    pdata_log = os.path.join(pdata_new, "hook_log.jsonl")
+    log_in_pdata = os.path.isfile(pdata_log) and ("DENY-DANGER" in open(pdata_log, encoding="utf-8").read())
+    static_check("PLUGIN_DATA: hook_log.jsonl written inside dir", log_in_pdata,
+                 "expected DENY-DANGER log at " + pdata_log)
+
+    pdata_cfg = os.path.join(TMP, "plugin-data-cfg")
+    os.makedirs(pdata_cfg, exist_ok=True)
+    with open(os.path.join(pdata_cfg, "pretool_guard_settings.json"), "w", encoding="utf-8") as fh:
+        json.dump({"defaultDecision": "ask", "confirmDecision": "force_ask"}, fh)
+    check("PLUGIN_DATA: reads confirmDecision=force_ask", "rm -r build", "force_ask",
+          conversation="s7b-b", settings=_UNSET_SETTINGS, extra_env={"PLUGIN_DATA": pdata_cfg})
+    check("PLUGIN_DATA: reads defaultDecision=ask", "npm test", "ask",
+          conversation="s7b-c", settings=_UNSET_SETTINGS, extra_env={"PLUGIN_DATA": pdata_cfg})
+    check("AGY_HOOK_SETTINGS beats PLUGIN_DATA", "rm -r build", "deny",
+          conversation="s7b-d", settings={"confirmDecision": "deny"}, extra_env={"PLUGIN_DATA": pdata_cfg})
+    check("env var beats PLUGIN_DATA settings", "rm -r build", "deny",
+          conversation="s7b-e", settings=_UNSET_SETTINGS,
+          extra_env={"PLUGIN_DATA": pdata_cfg, "AGY_HOOK_CONFIRM_DECISION": "deny"})
+
+    if GUARD == "node":
+        rl_script = os.path.join(HERE, "read_loop_guard.cjs")
+        if os.path.isfile(rl_script):
+            pdata_rl = os.path.join(TMP, "plugin-data-readloop", "sub")
+            rl_env = os.environ.copy()
+            for key in ENV_KEYS:
+                rl_env.pop(key, None)
+            rl_env["PLUGIN_DATA"] = pdata_rl
+            rl_payload = {
+                "conversationId": "s7b-rl",
+                "stepIdx": 2,
+                "toolCall": {"name": "read_file", "args": {"Path": SCRIPT, "StartLine": 1, "EndLine": 40}},
+            }
+            rl_proc = subprocess.run(
+                [NODE, rl_script, "post"],
+                input=json.dumps(rl_payload).encode("utf-8"),
+                capture_output=True, timeout=30, env=rl_env,
+            )
+            rl_out = rl_proc.stdout.decode("utf-8", errors="replace").strip()
+            rl_log = os.path.join(pdata_rl, "read_loop_log.jsonl")
+            rl_state = os.path.join(pdata_rl, "state", "read-loop-v1", "s7b-rl.json")
+            rl_log_txt = open(rl_log, encoding="utf-8").read() if os.path.isfile(rl_log) else ""
+            rl_ok = (
+                rl_proc.returncode == 0
+                and rl_out == "{}"
+                and os.path.isfile(rl_log)
+                and "ERROR_FAILOPEN" not in rl_log_txt
+                and os.path.isfile(rl_state)
+            )
+            static_check("read_loop_guard: fallback config & PLUGIN_DATA", rl_ok,
+                         "rc=%s out=%s log=%s state=%s" % (rl_proc.returncode, rl_out, os.path.isfile(rl_log), os.path.isfile(rl_state)))
 
     print()
     print("=" * 78)

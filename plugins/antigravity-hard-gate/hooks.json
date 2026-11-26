@@ -1,0 +1,46 @@
+{
+  "antigravity-hard-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/pretool_guard.cjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "antigravity-read-loop-efficiency": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "run_command|read_file|edit_file|write_file|view_file|view_code_item|grep_search|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/read_loop_guard.cjs post",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  },
+  "antigravity-read-loop-enforcement": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file|view_code_item|grep_search",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/read_loop_guard.cjs pre",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

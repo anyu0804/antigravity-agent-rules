@@ -171,14 +171,14 @@ python hooks/scripts/verify-hook.py --guard node   # 测跨平台 Node 版 (251 
 flowchart TD
     A["工具调用前/后: hooks/ 硬拦截层<br/>(pretool_guard.ps1 / pretool_guard.cjs / read_loop_guard.cjs)"] --> B["常驻底座: global/ Always-on 全局规则<br/>(GEMINI.md + AGENTS.md + THINKING-VISIBILITY.md, ~100 行)"]
     B --> C["按需条件规则: rules/ (trigger: model_decision)<br/>(后台资源 / 诊断转施工 / 长任务 / 打包 / Windows / 检索路由)"]
-    B --> D["按需执行协议: skills/ & agents/<br/>(task-intake / research-routing / 网络诊断 / 多代理编排 / 维护 / 交付)"]
+    B --> D["按需执行协议: skills/<br/>(task-intake / read-only-verify / research-routing / 网络诊断 / 多代理编排 / 维护 / 交付)"]
     B --> E["按需文风层: tone/<br/>(lieflat-less-ai-tone / humanizer-zh)"]
 ```
 
 - `hooks/`（硬拦截层）：在工具调用前后由宿主直接调用，不占模型上下文 Token。`pretool_guard.ps1`（Windows）与 `pretool_guard.cjs`（macOS / Linux）在进程级拦住强删、丢代码和杀代理断网命令（非黑名单默认返回 `allow` 交回宿主审批策略，审计日志仅记拦截项并自动脱敏密钥），`read_loop_guard.cjs` 在 `observe` 模式下记录重复读同一文件区间的死循环。
 - `global/`（Always-on 常驻底座）：只有 `GEMINI.md`、`AGENTS.md` 和 `THINKING-VISIBILITY.md` 三个文件常驻，共约 100 行。规定防开盒与路径脱敏、代理只读红线、按平台分流的 Shell 偏好（Windows 用 Git Bash / `pwsh` 7，macOS / Linux 用原生 `zsh` / `bash`）、主会话工具调用前显式说明排查脉络（后台并行子代理与纯正文创作/前端 Sidecar 同步协议豁免）、动作分级（含 `branch`/`share` 隔离 worktree 未合入主分支前批量修改豁免）、`FAST_PATH` / `INVESTIGATION_PATH` 切换、证据分级（`VERIFIED` / `NOT_PROVEN` / `HYPOTHESIS`）以及专项规则路由。
 - `rules/`（按需条件规则层）：带 `trigger: model_decision`，平时只向模型暴露一行触发条件描述。仅在涉及后台进程与 GUI 脱钩、诊断转施工与先读后断/反作弊门禁及前端 UI 密度控制、8 分钟长任务阶段汇报与单步 3 分钟超时/180K 交接防护、打包发布、Windows 脚本编码或外部联网检索时按需加载。
-- `skills/` 与 `agents/`（按需执行协议与子代理层）：存放多步骤工程状态机、先读源码/反伪造可证伪测试门禁、外部宿主集成验收先行（`ACCEPTANCE.md`）、异构模型复核（含同源盲区规避）与四态回报（`task-intake`），多源检索（`research-routing`），只读网络排查与 Hydrogen 过滤器脱敏（`safe-network-diagnostics`），多代理分档并发、4H 前缀缓存合并与无头 CLI 防死锁（`multi-agent-orchestrator`），客户端缓存归档（`client-maintenance`），Word 转换校验（`docx-delivery`）和小说创作与解码边界清洗（`chinese-novelist`）等标准作业程序，同时提供全局只读验证子代理 `flash-verifier.md`（YAML 保持 `model: flash` 档位枚举，强制符号 grep 实存校验与反作弊断言扫描；需要确保真跑 `Gemini 4 Hydrogen` 执行异构复核时，通过 `swarm` 显式指定 `gemini-4-hydrogen-high` 绕开服务端旧 `ModelTierConfig` 映射）来隔离长日志与哈希扫描脏活。
+- `skills/`（按需执行协议层，1× 标准费率）：存放多步骤工程状态机、先读源码/反伪造可证伪测试门禁、外部宿主集成验收先行（`ACCEPTANCE.md`）、异构模型复核（含同源盲区规避）与四态回报（`task-intake`），通用只读验证/哈希对账/长日志筛查（`read-only-verify`，替代已退役的插件自定义 Agent `flash-verifier.md` 以规避上游 Issue #1890 自定义 Agent 4× 配额计费），多源检索（`research-routing`），只读网络排查与 Hydrogen 过滤器脱敏（`safe-network-diagnostics`），多代理 1× 费率路由与并发控制（`multi-agent-orchestrator`），客户端缓存归档（`client-maintenance`），Word 转换校验（`docx-delivery`）和小说创作与解码边界清洗（`chinese-novelist`）等标准作业程序。
 - `tone/`（按需文风层）：包含 `lieflat-less-ai-tone`（基于 283 万字语料统计的 11 条去 AI 味写作规范）和 `humanizer-zh`（去除空话、重复与模板腔）。平时问答与写代码不加载，只在创作或润色中文文章及用户点名去 AI 味时读取。
 
 ---
@@ -203,7 +203,7 @@ flowchart TD
 | [`hooks/scripts/verify-hook.py`](./hooks/scripts/verify-hook.py) + [`test-cases.txt`](./hooks/scripts/test-cases.txt) | `~/.gemini/config/scripts/` | 硬拦截 Hook (`hooks/`) | 手动或安装时自动执行 | 用含中文路径的真实 UTF-8 载荷对 `pretool_guard.ps1`（194 项）与 `pretool_guard.cjs`（242 项）做全量离线回归校验（含双脚本规则同步比对），验证防漏拦、防误拦、凭据脱敏且 `ERROR-FAILOPEN` 为 `0`。 |
 | [`global/GEMINI.md`](./global/GEMINI.md) | `~/.gemini/GEMINI.md` | Always-on 全局规则 (`global/`) | `always_on`（所有会话自动注入） | 定义人机协作态度、防开盒与路径脱敏铁律（默认不填入系统用户名/Git 账号名）、跨平台用户代理与网络配置严格只读红线、按平台分流的 Shell 偏好（Windows: Git Bash/`pwsh` 7；macOS/Linux: 原生 `zsh`/`bash`）、**删除操作优先移入系统回收站（Recycle Bin / Trash）**、子代理派工原则与可选共享待办入口（仅在用户配置时生效）。 |
 | [`global/AGENTS.md`](./global/AGENTS.md)（含 [`plugin.json`](./global/plugin.json)） | `~/.gemini/config/plugins/antigravity-core-rules/rules/AGENTS.md` | Always-on 全局规则 (`global/`) | `trigger: always_on` | 全局工程主规则（§1–§15）：规定动作分级（主工作树修改 ≥5 个文件先问再动，`branch`/`share` 隔离 worktree 未合入主分支前豁免并留 Verifier 终审；获准删除优先移入系统回收站、禁删或移入回收站根/用户/系统目录）、`FAST_PATH`/`INVESTIGATION_PATH` 轮次纪律、禁仪式化严谨、停止与资源边界、交付契约、证据真实性、数据保护、范围锁定及按需专项路由。 |
-| [`global/THINKING-VISIBILITY.md`](./global/THINKING-VISIBILITY.md) | `~/.gemini/config/plugins/antigravity-core-rules/rules/THINKING-VISIBILITY.md` | Always-on 全局规则 (`global/`) | `trigger: always_on` | 按运行模式区分思考可见性：主会话交互保留每次工具调用前 1–2 句前置判断；对 `/swarm` 并行执行 worker、`flash-verifier`、`research` 等后台子代理，以及明确要求仅输出成稿正文/沉浸式对白的创作类 Skill（如 `chinese-novelist`）或前端 Sidecar 同步协议免除逐次工具前置播报（安全、隐私与数据保护红线照常生效）。 |
+| [`global/THINKING-VISIBILITY.md`](./global/THINKING-VISIBILITY.md) | `~/.gemini/config/plugins/antigravity-core-rules/rules/THINKING-VISIBILITY.md` | Always-on 全局规则 (`global/`) | `trigger: always_on` | 按运行模式区分思考可见性：主会话交互保留每次工具调用前 1–2 句前置判断；对 `/swarm` 并行执行 worker、内置 `research` / `self` 等后台子代理，以及明确要求仅输出成稿正文/沉浸式对白的创作类 Skill（如 `chinese-novelist`）或前端 Sidecar 同步协议免除逐次工具前置播报（安全、隐私与数据保护红线照常生效）。 |
 | [`tone/lieflat-less-ai-tone/`](./tone/lieflat-less-ai-tone/skills/lieflat-less-ai-tone/SKILL.md) | `~/.gemini/config/plugins/lieflat-less-ai-tone/` | 文风层 (`tone/`) | 按需加载（创作或润色中文文章/文案/故事、或明确要求去 AI 味时；普通问答不加载） | 基于 283 万字语料统计的 11 条去 AI 味写作规范（与全局规则衔接版），清除宏大拔高、三连排比、翻译腔与连接词泛滥，严守事实与结构守恒（已将引用链接指向上游 GitHub 网页，上游完整仓库见 [`UPSTREAM.md`](./tone/lieflat-less-ai-tone/UPSTREAM.md)）。 |
 | [`tone/humanizer-zh/`](./tone/humanizer-zh/skills/humanizer-zh/SKILL.md) | `~/.gemini/config/plugins/humanizer-zh/` | 文风层 (`tone/`) | 按需加载（编辑或审阅已有中文文章/评论/文档、去除空话与模板化表达时） | 消除已有中文文本的空话、重复与模板腔，严格保留原文事实、确定程度与作者声音（上游仓库见 [`UPSTREAM.md`](./tone/humanizer-zh/UPSTREAM.md)）。 |
 | [`rules/BACKGROUND-RESOURCES.md`](./rules/BACKGROUND-RESOURCES.md) | `~/.gemini/config/plugins/antigravity-core-rules/rules/BACKGROUND-RESOURCES.md` | 按需 model-decision 规则 (`rules/`) | `trigger: model_decision`（创建/管理临时子代理、后台任务、测试服、子进程或拉起桌面 GUI 前） | 规定“谁创建谁负责生命周期”、创建记身份、探针用完即杀、桌面 GUI 脱钩启动、禁止按进程名盲杀用户原有服务，以及重型编译/渲染子进程并发硬上限（≤1–2；子代理分档上限统一归口 `multi-agent-orchestrator` §2.1）。 |
@@ -216,11 +216,11 @@ flowchart TD
 | [`skills/task-intake/SKILL.md`](./skills/task-intake/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/task-intake/SKILL.md` | 按需 Skill (`skills/`) | 多步骤工程开发、复杂排障（`INVESTIGATION_PATH`）、生产变更、触发熔断或输出四态工程回报时 | 承载工程任务内部编译、未读禁止断案、第三方运行时先读源码、外部宿主集成验收先行（`ACCEPTANCE.md`）、反伪造与可证伪测试门禁、状态标记总表（原全局 §7A）、跨厂商异构复核（规避同族自审盲区）与四态交付回报。 |
 | [`skills/research-routing/SKILL.md`](./skills/research-routing/SKILL.md) | `~/.gemini/config/plugins/search-routing/skills/research-routing/SKILL.md` | 按需 Skill (`skills/`) | 触发 `SEARCH-ROUTING` 且需执行外部检索与多源核验时 | 规定双语查询构造、来源三级分类与交叉验证强度（第三方至少 2 独立源）、官方原文抓取与时效 `as-of` 标注 SOP。 |
 | [`skills/safe-network-diagnostics/SKILL.md`](./skills/safe-network-diagnostics/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/safe-network-diagnostics/SKILL.md` | 按需 Skill (`skills/`) | 网络连通性排查、代理状态检查、DNS/端口探测或接口报错诊断时 | 固化跨平台用户代理只读红线，提供 Windows / macOS / Linux 三端只读代理查询、端口监听、DNS/网卡、大包/`5m0s` 超时假性断网鉴别与 Hydrogen 过滤器脱敏（禁原地重试）SOP。 |
-| [`skills/multi-agent-orchestrator/SKILL.md`](./skills/multi-agent-orchestrator/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/multi-agent-orchestrator/SKILL.md` | 按需 Skill (`skills/`) | 子代理分工、`/swarm`（`/teamwork`）并行协作、派 Flash 干只读验证/脏活、跨模块检索、隔离实验或跨端 MCP 协同任务时 | 规范主会话上下文保护、4c/4a 配额与档位分流、Hydrogen 隐式前缀缓存批处理、`/swarm` 并行互斥写入边界与隔离 worktree 批量修改豁免、施工/只读代理分档并发上限、重型构建子进程硬上限与无头 CLI / SSE 流式防坑纪律。 |
+| [`skills/multi-agent-orchestrator/SKILL.md`](./skills/multi-agent-orchestrator/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/multi-agent-orchestrator/SKILL.md` | 按需 Skill (`skills/`) | 子代理分工、`/swarm`（`/teamwork`）并行协作、只读验证、跨模块检索、隔离实验或跨端 MCP 协同任务时 | 规范 1× 标准费率红线（禁用 `--agent`、`.agents/agents/*`、插件 `agents/*.md` 与 `define_subagent`）、主会话上下文保护、4c/4n 配额与档位分流、Hydrogen 隐式前缀缓存批处理、`/swarm` 并行互斥写入边界与隔离 worktree 批量修改豁免、重型构建子进程硬上限与无头 CLI 防坑纪律。 |
+| [`skills/read-only-verify/SKILL.md`](./skills/read-only-verify/SKILL.md) | `~/.gemini/config/plugins/antigravity-core-rules/skills/read-only-verify/SKILL.md` | 按需 Skill (`skills/`) | 跑只读检查脚本、核对 SHA-256 哈希、筛长日志或执行反作弊断言核验时 | 承接原插件 Agent `flash-verifier.md` 的全部只读核验纪律并改为 1× 费率 Skill（默认主 Agent 直接执行，或配合内置 `research`/`self`、原生 `swarm` 与外部 `dsh-bridge` 执行；安装器会自动清理旧版遗留的 `agents/flash-verifier.md`）。 |
 | [`skills/client-maintenance/SKILL.md`](./skills/client-maintenance/SKILL.md) | `~/.gemini/config/skills/client-maintenance/SKILL.md`（及可选 `<workspace>/.agents/skills/`） | 按需 Skill (`skills/`) | 清理 Antigravity 缓存、维护客户端存储空间或归档陈旧历史会话时 | 执行 7 天活跃会话与当前会话白名单保护、14 天以上陈旧会话压缩归档至 `_archives/` 并校验、临时渲染缓存安全释放（适配 `v2.35.0` 起默认无限保留本地会话历史带来的磁盘增长）。 |
 | [`skills/docx-delivery/`](./skills/docx-delivery/skills/docx-delivery/SKILL.md) | `~/.gemini/config/plugins/docx-delivery/` | 按需 Skill (`skills/`) | 用户要求将 Markdown/文本/报告转换为可编辑的 Word (`.docx`) 成品时 | 提供两条实战验证的转换链（无图版 `md2docx_one.py` / 带图版 `md2docx_img.py`）、防覆盖保护与 `validate_docx.py` 校验；区分既有文本原样转换与 Agent（如 Carbon）撰稿的对外文档交付（转 `.docx` 前默认串联 `humanizer-zh` 或交由 Argon 润色）。 |
 | [`skills/chinese-novelist/`](./skills/chinese-novelist/SKILL.md) | `~/.gemini/config/skills/chinese-novelist/`（及可选 `<workspace>/.agents/skills/`） | 按需 Skill (`skills/`) | 用户要求分章节创作中文中长篇小说（10–50 章）或续写小说项目时 | 与全局规则衔接的小说创作入口（已将子文档链接改为上游 GitHub 完整链接）：覆盖 4c/4a 模型分工、分块落盘、`$]` 解码边界清洗、设定集终态隔离硬账本、真实外参核验及跨章钩子同步回修。 |
-| [`agents/flash-verifier.md`](./agents/flash-verifier.md) | `~/.gemini/config/plugins/antigravity-core-rules/agents/flash-verifier.md` | 按需全局 Subagent (`agents/`) | `invoke_subagent(TypeName="flash-verifier")`（跑轻量扫描、核对哈希、筛长日志时委派） | 全局只读验证专员定义（YAML 保持 `model: flash` 四档枚举之一，强制纯只读、单条回复 ≤40 行、符号 grep 实存检验与反作弊断言扫描、Hydrogen 中性动词脱敏；需真跑 `Gemini 4 Hydrogen` 做异构只读复核时改走 `swarm` 显式指定 `gemini-4-hydrogen-high`）。 |
 | [`mcp/dsh-bridge/`](./mcp/dsh-bridge/) & [`mcp/agent-bridge/`](./mcp/agent-bridge/) | 按需注册至 Antigravity MCP 配置 | 可选跨端 MCP 桥 (`mcp/`) | 跨端委派外部 CLI Agent（如 DSH Headless）执行只读或开发任务时 | 零依赖 Node.js MCP stdio 桥（`dsh-bridge` 默认 `read-only` 并完成 Windows/macOS 适配与真机验证；`agy-agent-bridge` 为通用可插拔桥，已加子进程环境变量白名单隔离与状态文件 `0o600` 权限，通过 35/35 假后端协议自检）。 |
 
 </details>
@@ -257,13 +257,13 @@ flowchart TD
   - `BACKGROUND-RESOURCES.md`、`IMPLEMENTATION.md`、`LONG-TASKS.md`、`RELEASE-PACKAGING.md`、`RULE-MAINTENANCE.md`、`WINDOWS-RELEASE.md` → 放入 `~/.gemini/config/plugins/antigravity-core-rules/rules/`
   - `SEARCH-ROUTING.md` → 放入 `~/.gemini/config/plugins/search-routing/rules/SEARCH-ROUTING.md`（并将 `rules/search-routing.plugin.json` 命名为 `~/.gemini/config/plugins/search-routing/plugin.json`，在 `config.json` 中设为 `"enabled": true`）
 
-#### 4. 按需 Skill 与全局 Subagent 层（`skills/` & `agents/`）
+#### 4. 按需 Skill 层（`skills/`）
 - 目标位置：
-  - `task-intake/`、`safe-network-diagnostics/`、`multi-agent-orchestrator/` → 放入 `~/.gemini/config/plugins/antigravity-core-rules/skills/`
+  - `task-intake/`、`safe-network-diagnostics/`、`multi-agent-orchestrator/`、`read-only-verify/` → 放入 `~/.gemini/config/plugins/antigravity-core-rules/skills/`
   - `research-routing/` → 放入 `~/.gemini/config/plugins/search-routing/skills/research-routing/`
   - `docx-delivery/` → 原样放入 `~/.gemini/config/plugins/docx-delivery/`
   - `client-maintenance/`、`chinese-novelist/` → 可放入工作区 `.agents/skills/` 或全局 `~/.gemini/config/skills/`
-  - `agents/flash-verifier.md` → 放入 `~/.gemini/config/plugins/antigravity-core-rules/agents/flash-verifier.md`
+  - （旧版 `agents/flash-verifier.md` 已于 `v1.4.1` 退役并迁入 `skills/read-only-verify/`，如旧目录残留该文件请一并删除以免触发自定义 Agent 高倍率配额计费）
 
 #### 5. 去 AI 味文风层（`tone/`）
 - 目标位置：
@@ -303,7 +303,7 @@ flowchart TD
     - **Gemini 4 Argon**（`High` / `Medium` / `Low`）
     - **Claude Opus 5.5**（`High` / `Medium`）
   - 只读验证、异构复核与脏活子代理模型：
-    - **现行推荐：`Gemini 4 Hydrogen`**（默认思考档 `gemini-4-hydrogen-high`，淘汰 `Gemini 3.8 Flash / 3.8f`）。实测宿主事实（`VERIFIED`）：`/swarm` 已在线提供 `gemini-4-hydrogen-low/medium/high/xhigh` 四档并可直接拉起真跑（模型目录在线可用性 `VERIFIED`，长周期高并发压测 `NOT_PROVEN`）；而 `agents/*.md` 头受限于 `ParseModelTier` 仅接受四档枚举（`inherit` / `flash_lite` / `flash` / `pro`），且服务端 `ModelTierConfig` 当前仍将 `flash`（及 `pro`）下发为 `gemini-3.8-flash-tiered`，故需要真跑 Hydrogen 做异构独立复核时须改走 `swarm` 显式指定 `gemini-4-hydrogen-high`。
+    - **现行推荐：`Gemini 4 Hydrogen`**（默认思考档 `gemini-4-hydrogen-high`，淘汰 `Gemini 3.8 Flash / 3.8f`）。实测宿主事实（`VERIFIED`）：`/swarm` 已在线提供 `gemini-4-hydrogen-low/medium/high/xhigh` 四档并可直接拉起真跑（模型目录在线可用性 `VERIFIED`，长周期高并发压测 `NOT_PROVEN`）。同时因上游 [`google-antigravity/antigravity-cli#1890`](https://github.com/google-antigravity/antigravity-cli/issues/1890) 确认自 `agy 1.5.17` 起自定义/插件 Agent（`--agent`、`.agents/agents/*`、`plugins/*/agents/*`）按更高倍率扣除配额（实测 4×），自 `v1.4.1` 起本仓库已退役插件 Agent `flash-verifier.md`，只读验证统一改由 `read-only-verify` Skill 搭配默认 Agent、内置 `research`/`self`、原生 `/swarm` 或外部 `dsh-bridge` MCP 执行。
     - **历史实测基线：`Gemini 3.8 Flash`**（`High` / `model: flash` 3.8f）：此前长期承担高频只读扫描、SHA-256 哈希核对、长篇日志筛查与广度代码搜索的实测基线模型。
 - **已做上线初期适配（单会话基础适配 `VERIFIED`；长周期压测 `NOT_PROVEN`）**：
   - **Gemini 4 Carbon**（`High` / `Medium` / `Low`，2026-11-10 面向 Ultra 开放）：已基于上线初期的会话实测与模型特性完成 4c/4n 配额分流、`BidiGenerateContent` 分块落盘收紧、UI 容器嵌套密度约束及 `/swarm` 角色分层规则适配，并针对工具轮零思考跳读、Hydrogen 前缀缓存失配及高压测试作弊/同族自审盲区内置专项护栏（基础会话运行 `VERIFIED`）；跨数小时的长周期 `/swarm` 多代理高并发压测与新护栏跨会话极端负载规避率仍属 `NOT_PROVEN`。

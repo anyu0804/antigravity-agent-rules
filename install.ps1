@@ -1,7 +1,7 @@
 # ============================================================================
 # Antigravity Agent Rules - One-Click Installer (install.ps1)
 # ----------------------------------------------------------------------------
-# Deploys the 5-layer governance rules, hooks, skills, subagents, and tone
+# Deploys the 5-layer governance rules, hooks, skills, and tone
 # plugins into ~/.gemini.
 #
 # Key safety guarantees:
@@ -22,7 +22,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -HookOnly -HookPlugin
 #
 # -HookOnly installs only the PreToolUse/PostToolUse hook layer. GEMINI.md,
-# rules, skills, agents and tone plugins are left untouched.
+# rules, skills and tone plugins are left untouched.
 # -HookPlugin deploys hooks as the native Antigravity plugin
 # (~/.gemini/config/plugins/antigravity-hard-gate, requires Node.js >= 18) and
 # removes duplicate hard-gate/read-loop keys from global config/hooks.json.
@@ -428,11 +428,11 @@ if ($HookOnly) {
             }
             $jsonOut = $cfgObj | ConvertTo-Json -Depth 20
             [System.IO.File]::WriteAllText($ConfigJsonPath, ($jsonOut + "`r`n"), $Utf8NoBom)
-            Write-Host "[3-4/5] Skipped (-HookOnly): GEMINI.md, rules/, skills/, agents/, tone/ untouched."
+            Write-Host "[3-4/5] Skipped (-HookOnly): GEMINI.md, rules/, skills/, tone/ untouched."
             Write-Host "[5/5] Enabled antigravity-hard-gate plugin in: $ConfigJsonPath"
         }
     } else {
-        Write-Host "[3-5/5] Skipped (-HookOnly): GEMINI.md, config.json, rules/, skills/, agents/, tone/ untouched."
+        Write-Host "[3-5/5] Skipped (-HookOnly): GEMINI.md, config.json, rules/, skills/, tone/ untouched."
     }
 } else {
 
@@ -514,18 +514,29 @@ if ($SearchPluginManaged) {
 Write-Host "[3/5] Merged GEMINI.md & deployed Layer 2 (global/) + Layer 3 (rules/)."
 
 # ----------------------------------------------------------------------------
-# 5. Deploy Layer 4 & 5: skills/, agents/, and tone/
+# 5. Deploy Layer 4 & 5: skills/ and tone/ (retire legacy plugin agents/)
 # ----------------------------------------------------------------------------
-$CoreSkills = @('task-intake', 'safe-network-diagnostics', 'multi-agent-orchestrator')
+$CoreSkills = @('task-intake', 'safe-network-diagnostics', 'multi-agent-orchestrator', 'read-only-verify')
 foreach ($sk in $CoreSkills) {
     Copy-TreeWithReplacement `
         -SrcDir (Join-Path (Join-Path $RepoRoot 'skills') $sk) `
         -DstDir (Join-Path (Join-Path $CorePluginDir 'skills') $sk)
 }
 
-Copy-WithPlaceholderReplacement `
-    -SrcFile (Join-Path $RepoRoot 'agents\flash-verifier.md') `
-    -DstFile (Join-Path $CorePluginDir 'agents\flash-verifier.md')
+# Remove retired plugin agent flash-verifier.md (migrated to read-only-verify Skill
+# to avoid 4x custom/plugin-agent quota billing per upstream #1890)
+$LegacyPluginAgentsDir = Join-Path $CorePluginDir 'agents'
+$LegacyFlashVerifier   = Join-Path $LegacyPluginAgentsDir 'flash-verifier.md'
+if (Test-Path -LiteralPath $LegacyFlashVerifier) {
+    Remove-Item -LiteralPath $LegacyFlashVerifier -Force
+    Write-Host "  [MIGRATED] Removed retired plugin agent '$LegacyFlashVerifier' -> skills/read-only-verify/SKILL.md"
+    if (Test-Path -LiteralPath $LegacyPluginAgentsDir) {
+        $remainingAgents = @(Get-ChildItem -LiteralPath $LegacyPluginAgentsDir -Force -ErrorAction SilentlyContinue)
+        if ($remainingAgents.Count -eq 0) {
+            Remove-Item -LiteralPath $LegacyPluginAgentsDir -Force
+        }
+    }
+}
 
 if ($SearchPluginManaged) {
     Copy-TreeWithReplacement `
@@ -579,7 +590,7 @@ foreach ($lms in $LegacyManagedSkills) {
     }
 }
 
-Write-Host "[4/5] Deployed Layer 4 (skills/ & agents/) & Layer 5 (tone/)."
+Write-Host "[4/5] Deployed Layer 4 (skills/) & Layer 5 (tone/)."
 
 # ----------------------------------------------------------------------------
 # 6. Enable plugins in ~/.gemini/config/config.json (migrate legacy key)

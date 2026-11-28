@@ -5,7 +5,7 @@
 // Unix counterpart of `install.ps1` / `uninstall.ps1`. Called by the repo-root
 // `install.sh` / `uninstall.sh` wrappers.
 //
-// Deploys the 5-layer governance rules, hooks, skills, subagents, and tone
+// Deploys the 5-layer governance rules, hooks, skills, and tone
 // plugins into ~/.gemini (or only the hook layer when --hook-only is passed).
 //
 // Usage:
@@ -57,7 +57,7 @@ const CORE_RULE_FILES = [
   'RULE-MAINTENANCE.md',
   'WINDOWS-RELEASE.md',
 ];
-const CORE_SKILLS = ['task-intake', 'safe-network-diagnostics', 'multi-agent-orchestrator'];
+const CORE_SKILLS = ['task-intake', 'safe-network-diagnostics', 'multi-agent-orchestrator', 'read-only-verify'];
 const STANDALONE_SKILLS = ['client-maintenance', 'chinese-novelist'];
 
 function isManagedDir(dirPath) {
@@ -288,7 +288,7 @@ async function install(opts) {
   } else if (opts.hookOnly) {
     console.log('  Mode        : HOOK ONLY (hooks.json + scripts/; rules/skills/tone skipped)');
   } else {
-    console.log('  Mode        : FULL (5 layers: hooks + global + rules + skills/agents + tone)');
+    console.log('  Mode        : FULL (5 layers: hooks + global + rules + skills + tone)');
   }
   console.log('======================================================================');
 
@@ -442,11 +442,11 @@ async function install(opts) {
           cfgObj.plugins[HOOK_PLUGIN_NAME].enabled = true;
         }
         fs.writeFileSync(P.configJson, JSON.stringify(cfgObj, null, 2) + '\n', 'utf8');
-        console.log('[3-4/5] Skipped (--hook-only): GEMINI.md, rules/, skills/, agents/, tone/ untouched.');
+        console.log('[3-4/5] Skipped (--hook-only): GEMINI.md, rules/, skills/, tone/ untouched.');
         console.log(`[5/5] Enabled ${HOOK_PLUGIN_NAME} plugin in: ${P.configJson}`);
       }
     } else {
-      console.log('[3-5/5] Skipped (--hook-only): GEMINI.md, config.json, rules/, skills/, agents/, tone/ untouched.');
+      console.log('[3-5/5] Skipped (--hook-only): GEMINI.md, config.json, rules/, skills/, tone/ untouched.');
     }
   } else {
     // 3. Deploy Layer 2 & 3: merge GEMINI.md & deploy global/ + rules/
@@ -530,7 +530,7 @@ async function install(opts) {
     }
     console.log('[3/5] Merged GEMINI.md & deployed Layer 2 (global/) + Layer 3 (rules/).');
 
-    // 4. Deploy Layer 4 & 5: skills/, agents/, and tone/
+    // 4. Deploy Layer 4 & 5: skills/ and tone/ (retire legacy plugin agents/)
     for (const sk of CORE_SKILLS) {
       copyTreeWithReplacement(
         path.join(REPO_ROOT, 'skills', sk),
@@ -539,12 +539,15 @@ async function install(opts) {
         forwardWs,
       );
     }
-    copyWithPlaceholderReplacement(
-      path.join(REPO_ROOT, 'agents', 'flash-verifier.md'),
-      path.join(corePluginDir, 'agents', 'flash-verifier.md'),
-      forwardHome,
-      forwardWs,
-    );
+    const legacyPluginAgentsDir = path.join(corePluginDir, 'agents');
+    const legacyFlashVerifier = path.join(legacyPluginAgentsDir, 'flash-verifier.md');
+    if (fs.existsSync(legacyFlashVerifier)) {
+      fs.rmSync(legacyFlashVerifier, { force: true });
+      console.log(`  [MIGRATED] Removed retired plugin agent '${legacyFlashVerifier}' -> skills/read-only-verify/SKILL.md`);
+      if (fs.existsSync(legacyPluginAgentsDir) && fs.readdirSync(legacyPluginAgentsDir).length === 0) {
+        fs.rmdirSync(legacyPluginAgentsDir);
+      }
+    }
     if (searchPluginManaged) {
       copyTreeWithReplacement(
         path.join(REPO_ROOT, 'skills', 'research-routing'),
@@ -603,7 +606,7 @@ async function install(opts) {
         console.log(`  [MIGRATED] Removed legacy skill directory '${lms.full}' -> '${lms.next}'`);
       }
     }
-    console.log('[4/5] Deployed Layer 4 (skills/ & agents/) & Layer 5 (tone/).');
+    console.log('[4/5] Deployed Layer 4 (skills/) & Layer 5 (tone/).');
 
     // 5. Enable plugins in ~/.gemini/config/config.json (migrate legacy key)
     const cfgObj = existingCfg && typeof existingCfg === 'object' && !Array.isArray(existingCfg) ? existingCfg : {};

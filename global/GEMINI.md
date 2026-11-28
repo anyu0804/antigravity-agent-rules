@@ -32,7 +32,7 @@
 ## 多代理委派（Subagent 派工）
 
 - 涉及子代理分工、只读校验/异构复核、隔离实验或跨端 MCP 协同任务时，先读 [multi-agent-orchestrator Skill](./config/plugins/antigravity-core-rules/skills/multi-agent-orchestrator/SKILL.md)。
-- 只读验证/异构复核统一用 `Gemini 4 Hydrogen`（强异构走 `swarm` 指定 `gemini-4-hydrogen-high`，轻量扫描派 [flash-verifier](./config/plugins/antigravity-core-rules/agents/flash-verifier.md)，播报勿称 `3.8f`）；深度施工用 `Model: "inherit"`。
+- **禁用自定义/插件 Agent（防 4× 配额倍率）**：严禁使用 `--agent`、`.agents/agents/*`、插件 `agents/*.md` 或 `define_subagent`（官方自 `agy 1.5.17` 起将自定义/插件 Agent 及其子代理按更高倍率扣额，社区实测 4×；默认 Agent 与内置 Agent 维持 1× 原价）。只读验证按需加载 [read-only-verify Skill](./config/plugins/antigravity-core-rules/skills/read-only-verify/SKILL.md) 或使用内置子代理（`research` / 只读约束下的 `self`）/ 原生 `swarm`（推荐 `Gemini 4 Hydrogen`，强异构指定 `gemini-4-hydrogen-high`）；深度施工用 `Model: "inherit"`。
 
 ## 共享待办入口（仅在用户配置时生效）
 

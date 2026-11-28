@@ -1,39 +1,44 @@
 ---
 name: multi-agent-orchestrator
-description: 当任务涉及多子代理（Subagents）分工、/swarm（或 /teamwork）多代理并行协作、默认派 Gemini 4 Hydrogen（swarm 指定 gemini-4-hydrogen-high 或 flash 档子代理）干脏活/只读验证与异构复核、大型代码库跨模块检索、需要保持主对话上下文干净、需要利用独立工作区（branch/share）做无污染实验、或需要通过 MCP 桥遥控外部客户端 Agent（如 dsh-bridge / agy-agent-bridge / dsh-crew / tianshu）时使用。指导何时及如何委派 flash-verifier、research、项目级验证子代理、自建 subagent 以及外部 MCP。
+description: 当任务涉及多子代理（Subagents）分工、/swarm（或 /teamwork）多代理并行协作、只读验证与异构复核、大型代码库跨模块检索、需要保持主对话上下文干净、需要利用独立工作区（branch/share）做无污染实验、或需要通过 MCP 桥遥控外部客户端 Agent（如 dsh-bridge / agy-agent-bridge / dsh-crew / tianshu）时使用。指导如何遵守 1× 标准费率红线（禁用自定义/插件 Agent 与 define_subagent），合理委派内置 research / self、原生 swarm、read-only-verify Skill 及外部 MCP。
 ---
 
 # 多 Agent 委派与跨端协同规范（multi-agent-orchestrator）
 
 > 权威来源：遵守 [`~/.gemini/config/plugins/antigravity-core-rules/rules/AGENTS.md`](../../rules/AGENTS.md) 边界与 [`BACKGROUND-RESOURCES.md`](../../rules/BACKGROUND-RESOURCES.md) 后台资源管理纪律。
+>
+> **配额费率硬红线（上游 `google-antigravity/antigravity-cli#1890`）**：Google 已确认自 `agy 1.5.17` 起，由自定义 Agent（`--agent`、`.agents/agents/*`、插件 `agents/*.md` 及其派生子代理）运行的会话按更高倍率扣除配额（社区控制变量实测精确 4.00×），仅默认 Agent（配合 `AGENTS.md`/`GEMINI.md`/Skills）与内置 Agent 维持 1× 标准费率；官方文档亦将 `define_subagent` 归入 Custom subagents。因此本规范**全面禁止**调用自定义/插件 Agent 与 `define_subagent`，全部验证与协作迁移至 **Skills + 内置子代理 + 原生 `/swarm` + 外部 MCP**。
 
-## 1. 核心目标：保护主会话上下文与注意力
+## 1. 核心目标：保护主会话上下文与配额效率
 
-主 Agent 的上下文窗口是最宝贵的推理资源。以下场景应优先委派给只读子代理（默认优先使用 `Gemini 4 Hydrogen`）或外部协同 Agent（MCP），避免主上下文被海量中间日志、长篇搜索结果或重复校验输出污染：
+主 Agent 的上下文窗口是最宝贵的推理资源。以下场景在严守 1× 标准费率红线的前提下，优先使用按需 Skill、内置子代理或外部协同 Agent（MCP），避免主上下文被海量中间日志、长篇搜索结果或重复校验输出污染：
 
-1. **通用只读验证、异构独立复核、日志筛查与哈希对账**（跑检查脚本、核对备份 SHA-256、排查长日志、独立代码/闭包审计）→ 需强制真跑 `Gemini 4 Hydrogen`（如异构模型家族只读复核）时，使用 `swarm(action="add", model="gemini-4-hydrogen-high", workspace="inherit")` 拉起只读专员；常规轻量扫描可委派全局只读专员 [`flash-verifier`](../../agents/flash-verifier.md)（若当前工作区 `.agents/agents/` 下定义了项目级只读验证专员，也可按需委派）。
-2. **广度代码/文档检索**（跨多个目录搜寻调用链、查找历史实现、盘点多文件结构）→ 委派给内置只读 `research` subagent（可指定 `Model: "flash"`）。
-3. **无污染隔离实验**（尝试高风险重构或对比不同实现方案，不希望弄脏当前工作树）→ 使用 `Workspace: "share"` 或 `"branch"` 启动 `self` subagent。
-4. **跨客户端外部 Agent 遥控（MCP）**：
-   - **遥控无头 CLI Agent（如 `dsh-bridge` / `agy-agent-bridge` / `dsh-crew`）**：需复用当前工作区工具链、让无头 Agent 跑长文本/批处理/脚本验证或无 UI 后台任务时使用。
+1. **通用只读验证、异构独立复核、日志筛查与哈希对账**（跑检查脚本、核对备份 SHA-256、排查长日志、独立代码/闭包审计）：
+   - **1–2 条短命令 / 轻核验**：按 [`read-only-verify`](../read-only-verify/SKILL.md) Skill 纪律由**默认主 Agent 直接执行**（1× 原价，无冷启动开销）；
+   - **需隔离主上下文跑只读脚本 / 长日志筛查**：委派内置 `self` subagent（`Model: "flash"`，纯只读 `Workspace: "inherit"`，Prompt 显式声明只读边界并引用 `read-only-verify` 的 40 行上限与反伪造核验）；
+   - **需强制真跑 `Gemini 4 Hydrogen` 做异构独立复核**：使用 `swarm(action="add", model="gemini-4-hydrogen-high", workspace="inherit")` 拉起只读专员（在 `brief` 显式声明纯只读边界）。
+2. **广度代码/文档检索**（跨多个目录搜寻调用链、查找历史实现、盘点多文件结构）→ 委派给内置只读 `research` subagent（可指定 `Model: "flash"`，原生只读沙箱，1× 标准费率）。
+3. **无污染隔离实验**（尝试高风险重构或对比不同实现方案，不希望弄脏当前工作树）→ 使用 `Workspace: "share"` 或 `"branch"` 启动内置 `self` subagent（1× 标准费率）。
+4. **跨客户端外部 Agent 遥控（MCP，不耗 Antigravity 配额）**：
+   - **遥控无头 CLI Agent（如已真机验证 6/6 的 `dsh-bridge`、社区 `dsh-crew`，或将 `agy-agent-bridge` 的 `BRIDGE_CMD` 指向外部非 `agy` CLI）**：需让外部无头 Agent 跑长文本/批处理/只读脚本验证或无 UI 后台任务时使用（注：若 `agy-agent-bridge` 指向 `agy` CLI 本身，仍消耗 Antigravity 配额，且严禁拼 `--agent` 参数）。
    - **遥控桌面端 GUI Agent（如 `tianshu`）**：需将独立功能模块交给外部桌面 Agent 开发并执行 Git 基线客观验收 + 自动返修闭环时使用。
 
 ---
 
 ## 2. 内部 Subagent 选型与模型分级策略
 
-| 子代理类型 | 推荐 `Model` | 推荐 `Workspace` | 适用场景与权限边界 |
+| 子代理 / 执行形态 | 推荐 `Model` | 推荐 `Workspace` | 适用场景与权限边界 |
 | :--- | :--- | :--- | :--- |
-| **`swarm` 只读专员**（异构复核首选） | `gemini-4-hydrogen-high`（重度核查可用 `xhigh`） | `inherit` | **真跑 Gemini 4 Hydrogen（绕开服务端 `ModelTierConfig`）**：异构模型家族独立 Review、发布闭包审计、深度只读核查。派单 `brief` 须显式声明纯只读边界，同一任务内 `waiting` 态可复用，整体任务收尾后 `swarm(action="kill")`。 |
-| **`flash-verifier`**（全局） | 内置 `flash` 档（待服务端切至 Hydrogen） | `inherit` | **所有项目通用轻量脏活**：跑只读校验脚本、核对备份/产物 SHA-256、筛查长日志与定位行号。纯只读，只回结论与 `文件:行号`（注：`.md` 头仅支持四档枚举，服务端 `flash` 档未切至 Hydrogen 前勿谎报为真跑 Hydrogen）。 |
-| **项目级验证专员**（`.agents/agents/*.md`） | 内置 `flash` 档 | `inherit` | 特定工程专用：运行工作区专项检查脚本、校验备份哈希。 |
-| **`research`**（内置） | `flash` / `inherit` | `inherit` | 广度代码探索、多文件搜索与阅读。运行在只读沙箱中，无写入权限，安全零副作用。 |
-| **自定义只读专员** (`define_subagent`) | `flash` / `flash_lite` | `inherit` | 需要反复执行的专项检查（如批量格式合规检查、分片对账）。定义时设 `EnableWriteTools: false`。 |
-| **`self`（并行施工/实验）** | `inherit` | `share` 或 `branch` | 独立子模块开发或隔离验证。`share` 共享底层仓库（类 git worktree），避免全量复制开销且互不干扰。 |
+| **默认主 Agent + [`read-only-verify`](../read-only-verify/SKILL.md)** | 当前主模型 | 当前工作区 | **1–2 条短命令与日常快速核验首选（1× 标准费率）**：零额外冷启动成本，按 Skill 纪律执行只读检查、SHA-256 对账与反伪造核验。 |
+| **`research`**（内置，1×） | `flash` / `inherit` | `inherit` | **纯读代码探索、多文件搜索与阅读首选**：运行在原生只读沙箱中，无写入权限，安全零副作用，不触发自定义 Agent 计费。 |
+| **`self`（内置只读隔离，1×）** | `flash` / `inherit` | `inherit` | **隔离上下文跑只读脚本、筛长日志与哈希批量对账**：替代已退役的 `flash-verifier` 与 `.agents/agents/*.md`。Prompt 须显式声明「严格只读 + 40 行上限 + 反伪造核验」。 |
+| **`self`（内置并行施工/实验，1×）** | `inherit` | `share` 或 `branch` | 独立子模块开发或隔离验证。`share` 共享底层仓库（类 git worktree），避免全量复制开销且互不干扰。 |
+| **`swarm` 只读/施工专员**（原生编排） | `gemini-4-hydrogen-high`（异构复核）或 `inherit` | 只读 `inherit`；施工 `share`/`branch` | **真跑 Gemini 4 Hydrogen 或多路并行施工**：异构模型家族独立 Review、发布闭包审计与多模块并行。只读派单 `brief` 须显式声明纯只读边界，同一任务内 `waiting` 态可复用，整体任务收尾后 `swarm(action="kill")`。注：原生 `/swarm` 不走自定义 Agent 文件，按机制属内置编排，但官方未在 #1890 逐一点名其计费倍率（`NOT_PROVEN`），且多 Worker 并行本身会按独立会话数叠加消耗。 |
 
 > **纪律**：
-> - **常驻模型授权（覆盖内置 `native_swarm` 默认不换模型条款）**：本用户规则构成对内置 `native_swarm` Skill「除非用户当次要求否则不显式传 `model`」的常驻用户授权——日常只读验证、异构复核和检索脏活全面改用 **`Gemini 4 Hydrogen`**（默认 `gemini-4-hydrogen-high`，高复杂度核查可用 `gemini-4-hydrogen-xhigh`），要求真跑 Hydrogen 时显式传 `swarm(action="add", model="gemini-4-hydrogen-high", workspace="inherit")`；常规轻量扫描可用 `flash-verifier`（`model: flash`）；需要主模型同等级深度推理或代码施工的子任务才留空 `model` 或传 `Model: "inherit"`。
-> - **Hydrogen 隐式前缀缓存保护（防短命冷启动失配）**：`Gemini 4 Hydrogen` 在独立单轮请求间仅改动少量字符即可能丢失大段 `systemInstruction` 的隐式共享前缀缓存报告；避免频繁冷启动携带超大系统提示词的一次性短命 4H 子任务，同类只读校验/扫描尽量合并为单次批处理清单，或通过 `send_message` 复用已有存活子代理。
+> - **严格禁用自定义/插件 Agent**：禁止使用 `agy --agent`、`.agents/agents/*.md`、插件 `agents/*.md` 以及 `define_subagent`；任何专项检查流程一律沉淀为按需 `SKILL.md` 交由默认 Agent 或内置子代理执行。
+> - **常驻模型授权（覆盖内置 `native_swarm` 默认不换模型条款）**：本用户规则构成对内置 `native_swarm` Skill「除非用户当次要求否则不显式传 `model`」的常驻用户授权——日常异构复核和重度只读核查优先改用 **`Gemini 4 Hydrogen`**（默认 `gemini-4-hydrogen-high`，高复杂度核查可用 `gemini-4-hydrogen-xhigh`），显式传 `swarm(action="add", model="gemini-4-hydrogen-high", workspace="inherit")`；轻量只读上下文隔离优先用内置 `research` 或 `self`（`Model: "flash"`）；需要主模型同等级深度推理或代码施工的子任务才留空 `model` 或传 `Model: "inherit"`。
+> - **Hydrogen 隐式前缀缓存保护（防短命冷启动失配）**：`Gemini 4 Hydrogen` 在独立单轮请求间仅改动少量字符即可能丢失大段 `systemInstruction` 的隐式共享前缀缓存；避免频繁冷启动携带超大系统提示词的一次性短命 4H 子任务，同类只读校验/扫描尽量合并为单次批处理清单，或通过 `send_message` 复用已有存活子代理。
 > - **4c / 4n 配额与档位分流**：当主会话运行在 `Gemini 4 Carbon` 时，仅将跨子系统架构重构、深层根因排查、安全审计与形式化/多步验证留在 4c（`High` / `Medium`）；常规单模块施工、高频问答或 Pro 订阅环境优先使用 `Gemini 4 Neon`（`Medium` / `Low`；已基本取代 `Argon`），避免在轻量任务上烧穿 5 小时与周配额。
 > - **对外交付与前端 UI 密度协同**：若使用 `Gemini 4 Carbon` 产出客户文档或前端界面，Word 文档在转出终版 `.docx` 前默认串联去 AI 味润色 Skill（[`humanizer-zh`](../../tone/humanizer-zh/skills/humanizer-zh/SKILL.md) 或 [`lieflat-less-ai-tone`](../../tone/lieflat-less-ai-tone/skills/lieflat-less-ai-tone/SKILL.md)）（或交由 `Gemini 4 Neon` 终审润色）；UI 开发严格限制容器嵌套深度（≤3 层）与首屏信息密度（细则见 [`IMPLEMENTATION.md`](../../rules/IMPLEMENTATION.md)）。
 
@@ -53,7 +58,7 @@ description: 当任务涉及多子代理（Subagents）分工、/swarm（或 /te
      - 只读调研、代码审查、截图评审等不写文件、不拉起重型子进程的代理：不占施工名额，同刻不超过 **6 个**；
      - 用户在当前任务中明确授权“放开并发 / 不计配额”时，解除代理数量上限，但重型子进程上限与互斥写入作用域照常执行。
    - **重型编译/渲染子进程硬上限（全局 ≤2，同目录/独占锁 = 1）**：严禁多个并行 Worker 各自同时拉起全量编译、打包、渲染或大并发测试子进程（如 `tsc`、`vite build`、`webpack`、`cargo`、`gradle`、全量 `pytest`/`vitest`、Electron / Headless 浏览器实例、asar 打包）。Worker 阶段仅限单文件语法/局部单测自检，全量构建与端到端测试统一收归 Coordinator 或单一 Verifier 在合入阶段串行执行（见 [`BACKGROUND-RESOURCES.md`](../../rules/BACKGROUND-RESOURCES.md)）。
-   - **思考可见性静默豁免**：并行 Worker 与 `flash-verifier` 适用 [`THINKING-VISIBILITY.md`](../../global/THINKING-VISIBILITY.md) 豁免，免除逐次工具调用前的前置播报以降低高单价输出开销与看板噪音。
+   - **思考可见性静默豁免**：并行 Worker 与内置后台子代理（`research` / `self`）适用 [`THINKING-VISIBILITY.md`](../../global/THINKING-VISIBILITY.md) 豁免，免除逐次工具调用前的前置播报以降低高单价输出开销与看板噪音；且严禁 Worker 内部再调用 `define_subagent` 或派生任何自定义/插件 Agent。
 4. **诚实阻塞透传**：
    - 若并行子代理遇到证据缺失或前置依赖冲突，必须原样回传 `BLOCKED` 与具体缺失项清单，禁止子代理自行猜测补齐接口契约。
 

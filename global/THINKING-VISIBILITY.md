@@ -3,5 +3,5 @@ trigger: always_on
 description: 按运行模式区分工具调用前的思考可见性输出（主会话保留，后台并行子代理与纯正文创作协议豁免）
 ---
 - **主会话交互（默认）**：直面用户（含 `/swarm` Coordinator 汇报）时，工具调用前用 1–2 句简述判断、目的与预期验证，不静默连调、不刷原始思维链。
-- **并行 Worker 与只读子代理豁免**：`/swarm` worker（含常驻 `narrator` / `monitor`）、`flash-verifier`、`research` 等后台子代理免除逐次前置播报，静默执行并仅在汇报/交接节点给结构化结论。
+- **并行 Worker 与只读子代理豁免**：`/swarm` worker（含常驻 `narrator` / `monitor`）、内置 `research` / `self` 等后台子代理免除逐次前置播报，静默执行并仅在汇报/交接节点给结构化结论。
 - **纯正文创作与前端面板同步豁免**：已激活创作 Skill 或前端 Sidecar 协议要求仅输出正文/对白时，静默同步状态并仅输出正文（安全与隐私红线照常生效）。

@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.1] - 2026-11-29
+
+适配 Antigravity 上游 [`google-antigravity/antigravity-cli#1890`](https://github.com/google-antigravity/antigravity-cli/issues/1890) 自定义/插件 Agent 高倍率配额计费变更（自 `agy 1.5.17` 起自定义/插件 Agent 及其子代理按更高倍率扣额，社区控制变量实测 4.00×；默认 Agent + Rules/Skills 与内置 Agent 维持 1× 标准费率），全面退役插件自定义 Agent 并迁移至 1× 标准费率 Skill 路线（`global/plugin.json` 升至 `1.4.1`）：
+
+- **将插件自定义 Agent `agents/flash-verifier.md` 迁移为按需 Skill [`skills/read-only-verify/SKILL.md`](./skills/read-only-verify/SKILL.md)**：
+  - 移除仓库 `agents/flash-verifier.md`，完整承接其纯只读执行、40 行输出上限、>20 行落盘 `scratch/`、上报而非擅动及导出符号/行号实存核验与反作弊断言扫描（`|| 0` / 空 `.catch` / `route.fulfill`）全部纪律。
+  - 新增 1× 标准费率执行路由：1–2 条短命令由默认主 Agent 直接执行；纯代码检索用内置 `research`；需隔离主上下文跑只读脚本/哈希/长日志用内置 `self`（`Model: "flash"`、`Workspace: "inherit"`）或原生 `swarm`；超重任务走 `dsh-bridge` 等指向外部非 `agy` CLI 的 MCP 桥。
+- **更新全局与编排规则，全面禁用自定义/插件 Agent 与 `define_subagent`**：
+  - `global/GEMINI.md`、`global/THINKING-VISIBILITY.md`、`rules/IMPLEMENTATION.md` 与 `skills/multi-agent-orchestrator/SKILL.md` 移除 `flash-verifier`、`.agents/agents/*.md` 与 `define_subagent` 调度指引，新增 1× 标准费率红线与内置子代理（`research` / `self`）/ 原生 `swarm` / 外部 MCP 选型表；明确说明 `agy-agent-bridge` 仅在 `BRIDGE_CMD` 指向外部非 `agy` CLI 时不消耗 Antigravity 配额（指向 `agy` 本身时须禁用 `--agent`）。
+- **双端安装器自动迁移清理旧版残留（`install.ps1`、`hooks/unix/hooks-installer.mjs`）**：
+  - 将 `read-only-verify` 加入 `antigravity-core-rules` 核心 Skill 分发清单，停止分发 `agents/flash-verifier.md`；
+  - 更新安装时自动检测并删除旧版遗留的 `~/.gemini/config/plugins/antigravity-core-rules/agents/flash-verifier.md`（若 `agents/` 目录变空一并移除），防止老用户升级后被残留文件继续触发自定义 Agent 计费。
+- **文档与验证状态**：
+  - 同步更新 `README.md` 五层架构图、完整文件总表、手动部署步骤与模型适配说明。
+  - 离线校验与双端沙盒实跑（`VERIFIED`）：`install.ps1` / `uninstall.ps1` / `pretool_guard.ps1` 纯 ASCII 校验通过；`node --check hooks/unix/hooks-installer.mjs` 通过；Windows `pwsh`（`install.ps1` / `uninstall.ps1`）与 Node（`hooks-installer.mjs`）隔离沙盒均实测验证 `skills/read-only-verify/SKILL.md` 正确部署、预设的旧版 `agents/flash-verifier.md` 及空 `agents/` 目录自动清理与卸载还原通过；`verify-hook.py --guard node` 251/251 通过（`ERROR-FAILOPEN: 0`）。
+
 ## [1.4.0] - 2026-11-26
 
 原生 Hook 插件化（`plugins/antigravity-hard-gate`）、`PLUGIN_DATA` 持久化、跨平台回收站优先删除规范及 Antigravity `v2.34.0`–`v2.35.2` 现状对齐（`global/plugin.json` 与 `plugins/antigravity-hard-gate/plugin.json` 升至 `1.4.0`）：

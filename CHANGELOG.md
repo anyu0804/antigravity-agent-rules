@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.2] - 2026-11-29
+
+针对 Antigravity 上游 [`google-antigravity/antigravity-cli#1886`](https://github.com/google-antigravity/antigravity-cli/issues/1886) 与 [`#1823`](https://github.com/google-antigravity/antigravity-cli/issues/1823) 后台安全预检（`agy_tool_safety` → `sir_flash_lite` → `severe_internal_risks_agy`）在长会话中因高频 `bash -lc` / 链式命令触发误报重审导致的隐性配额消耗，细化 Shell 偏好与只读命令执行策略（`global/plugin.json` 升至 `1.4.2`）：
+
+- **细化 `global/GEMINI.md` 的「Shell 偏好」为只读免封装 + 写/构建合并分流**：
+  - 明确读文件、列目录、搜代码优先走原生只读工具（`read_file`、`list_dir`、`grep_search`、`find_by_name`），避免进 shell 跑 `cat`/`ls`/`grep`；
+  - 明确纯只读 `git` 命令（`git status`、`git diff`、`git log`、`git show`、`git rev-parse`、`git ls-files` 等）与单条只读命令**直接裸跑单条命令**，不套 `bash -lc "..."` / `zsh -lc "..."` 且不拿 `&&`、`|`、`;`、`>`、`2>/dev/null` 链式拼接，命中宿主 Stage 1 本地白名单（0 云端预检）；
+  - 写操作、构建与多步脚本继续在 Windows 下优先走 Git Bash `bash -lc "..."`（macOS / Linux 走原生 `zsh`/`bash`），并要求尽量将同阶段步骤合并为单次脚本或单次调用，降低总触发次数。
+- **同步对齐 `skills/read-only-verify/SKILL.md` 与 `README.md`**：
+  - 更新 `read-only-verify` §3.1，消除原先对只读命令笼统建议 `bash -lc "..."` 的冲突表述；同步更新 `README.md` 对应摘要。
+
 ## [1.4.1] - 2026-11-29
 
 适配 Antigravity 上游 [`google-antigravity/antigravity-cli#1890`](https://github.com/google-antigravity/antigravity-cli/issues/1890) 自定义/插件 Agent 高倍率配额计费变更（自 `agy 1.5.17` 起自定义/插件 Agent 及其子代理按更高倍率扣额，社区控制变量实测 4.00×；默认 Agent + Rules/Skills 与内置 Agent 维持 1× 标准费率），全面退役插件自定义 Agent 并迁移至 1× 标准费率 Skill 路线（`global/plugin.json` 升至 `1.4.1`）：

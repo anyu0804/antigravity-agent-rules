@@ -38,7 +38,7 @@ description: 当任务涉及多子代理（Subagents）分工、/swarm（或 /te
 > **纪律**：
 > - **严格禁用自定义/插件 Agent**：禁止使用 `agy --agent`、`.agents/agents/*.md`、插件 `agents/*.md` 以及 `define_subagent`；任何专项检查流程一律沉淀为按需 `SKILL.md` 交由默认 Agent 或内置子代理执行。
 > - **常驻模型授权（覆盖内置 `native_swarm` 默认不换模型条款）**：本用户规则构成对内置 `native_swarm` Skill「除非用户当次要求否则不显式传 `model`」的常驻用户授权——日常异构复核和重度只读核查优先改用 **`Gemini 4 Hydrogen`**（默认 `gemini-4-hydrogen-high`，高复杂度核查可用 `gemini-4-hydrogen-xhigh`），显式传 `swarm(action="add", model="gemini-4-hydrogen-high", workspace="inherit")`；轻量只读上下文隔离优先用内置 `research` 或 `self`（`Model: "flash"`）；需要主模型同等级深度推理或代码施工的子任务才留空 `model` 或传 `Model: "inherit"`。
-> - **Hydrogen 隐式前缀缓存保护（防短命冷启动失配）**：`Gemini 4 Hydrogen` 在独立单轮请求间仅改动少量字符即可能丢失大段 `systemInstruction` 的隐式共享前缀缓存；避免频繁冷启动携带超大系统提示词的一次性短命 4H 子任务，同类只读校验/扫描尽量合并为单次批处理清单，或通过 `send_message` 复用已有存活子代理。
+> - **Gemini 4 隐式前缀缓存保护（静态置顶 + 复用合并）**：Gemini 4 全系列（Carbon / Neon / Hydrogen 等）隐式前缀缓存要求共享前缀 ≥ 4,096 tokens（命中享 95% 输入折扣），前缀头部哪怕改动少量字符或中途切换模型都会令大段 `systemInstruction` 与共享上下文缓存失效。多路并行派单尽量统一模型，把共享背景、约束与只读规范放在 Prompt / `brief` 最前面、差异化子任务放末尾；避免频繁冷启动携带超大系统提示词的一次性短命子任务（尤其 `Gemini 4 Hydrogen`），同类只读校验/扫描尽量合并为单次批处理清单，或通过 `send_message` 复用已有存活子代理。
 > - **4c / 4n 配额与档位分流**：当主会话运行在 `Gemini 4 Carbon` 时，仅将跨子系统架构重构、深层根因排查、安全审计与形式化/多步验证留在 4c（`High` / `Medium`）；常规单模块施工、高频问答或 Pro 订阅环境优先使用 `Gemini 4 Neon`（`Medium` / `Low`；已基本取代 `Argon`），避免在轻量任务上烧穿 5 小时与周配额。
 > - **对外交付与前端 UI 密度协同**：若使用 `Gemini 4 Carbon` 产出客户文档或前端界面，Word 文档在转出终版 `.docx` 前默认串联去 AI 味润色 Skill（[`humanizer-zh`](../../tone/humanizer-zh/skills/humanizer-zh/SKILL.md) 或 [`lieflat-less-ai-tone`](../../tone/lieflat-less-ai-tone/skills/lieflat-less-ai-tone/SKILL.md)）（或交由 `Gemini 4 Neon` 终审润色）；UI 开发严格限制容器嵌套深度（≤3 层）与首屏信息密度（细则见 [`IMPLEMENTATION.md`](../../rules/IMPLEMENTATION.md)）。
 
@@ -58,7 +58,7 @@ description: 当任务涉及多子代理（Subagents）分工、/swarm（或 /te
      - 只读调研、代码审查、截图评审等不写文件、不拉起重型子进程的代理：不占施工名额，同刻不超过 **6 个**；
      - 用户在当前任务中明确授权“放开并发 / 不计配额”时，解除代理数量上限，但重型子进程上限与互斥写入作用域照常执行。
    - **重型编译/渲染子进程硬上限（全局 ≤2，同目录/独占锁 = 1）**：严禁多个并行 Worker 各自同时拉起全量编译、打包、渲染或大并发测试子进程（如 `tsc`、`vite build`、`webpack`、`cargo`、`gradle`、全量 `pytest`/`vitest`、Electron / Headless 浏览器实例、asar 打包）。Worker 阶段仅限单文件语法/局部单测自检，全量构建与端到端测试统一收归 Coordinator 或单一 Verifier 在合入阶段串行执行（见 [`BACKGROUND-RESOURCES.md`](../../rules/BACKGROUND-RESOURCES.md)）。
-   - **思考可见性静默豁免**：并行 Worker 与内置后台子代理（`research` / `self`）适用 [`THINKING-VISIBILITY.md`](../../global/THINKING-VISIBILITY.md) 豁免，免除逐次工具调用前的前置播报以降低高单价输出开销与看板噪音；且严禁 Worker 内部再调用 `define_subagent` 或派生任何自定义/插件 Agent。
+   - **后台静默精简与禁派生自定义代理**：并行 Worker 与内置后台子代理（`research` / `self`）执行过程静默推进，仅在汇报/交接节点返回结构化结论以降低输出开销与看板噪音；且严禁 Worker 内部再调用 `define_subagent` 或派生任何自定义/插件 Agent。
 4. **诚实阻塞透传**：
    - 若并行子代理遇到证据缺失或前置依赖冲突，必须原样回传 `BLOCKED` 与具体缺失项清单，禁止子代理自行猜测补齐接口契约。
 
@@ -66,11 +66,10 @@ description: 当任务涉及多子代理（Subagents）分工、/swarm（或 /te
 
 ## 3. 内部 Subagent 委派契约与通信纪律（Prompt & Reactive Wakeup）
 
-1. **指令清晰（Prompt 契约）**：
-   - 调用 `invoke_subagent` 时，必须明确告知子代理：
-     - **具体目标与范围**（查哪些目录/脚本，不查哪些）；
-     - **只读或写入边界**（严禁触碰的红线文件）；
-     - **返回格式要求**（例如：“只返回结论、`文件:行号` 及不超过 40 行的证据摘要”）。
+1. **指令清晰与静态前缀置顶（Prompt 契约）**：
+   - 调用 `invoke_subagent` 或 `swarm(action="add")` 派单时，按**先共享静态前缀、后差异化任务**的顺序组织 Prompt / `brief`（多路并行 Worker 使用同一模型且共享前缀 ≥ 4,096 tokens 时可共用 Gemini 4 的 95% 隐式缓存折扣）：
+     - **前置共享段（多路完全一致）**：仓库背景、公共约束、只读/写入红线与返回格式要求（例如：“只返回结论、`文件:行号` 及不超过 40 行的证据摘要”）；
+     - **后置差异段（按 Worker 变化）**：该子代理专属的具体目标、目录/文件白名单或分片 `tasks`（使用 `swarm(action="add", brief=..., tasks=[...])` 时，共享规范放 `brief`，切片目标放 `tasks`）。
 2. **禁止轮询（Reactive Wakeup）**：
    - 启动 Subagent 后，系统会在其完成或发消息时自动唤醒主会话；**严禁在主会话写循环、sleep 或反复轮询状态**。
 3. **复用已有 Subagent**：

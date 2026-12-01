@@ -472,9 +472,6 @@ Copy-WithPlaceholderReplacement `
 Copy-WithPlaceholderReplacement `
     -SrcFile (Join-Path $RepoRoot 'global\AGENTS.md') `
     -DstFile (Join-Path $CorePluginDir 'rules\AGENTS.md')
-Copy-WithPlaceholderReplacement `
-    -SrcFile (Join-Path $RepoRoot 'global\THINKING-VISIBILITY.md') `
-    -DstFile (Join-Path $CorePluginDir 'rules\THINKING-VISIBILITY.md')
 
 $CoreRuleFiles = @(
     'BACKGROUND-RESOURCES.md',
@@ -488,6 +485,14 @@ foreach ($rf in $CoreRuleFiles) {
     Copy-WithPlaceholderReplacement `
         -SrcFile (Join-Path (Join-Path $RepoRoot 'rules') $rf) `
         -DstFile (Join-Path (Join-Path $CorePluginDir 'rules') $rf)
+}
+
+# Remove retired always_on rule THINKING-VISIBILITY.md (replaced by native UI
+# status bar/steps and conflicted with LONG-TASKS.md no-per-tool-narration rule)
+$LegacyThinkingVis = Join-Path $CorePluginDir 'rules\THINKING-VISIBILITY.md'
+if (Test-Path -LiteralPath $LegacyThinkingVis) {
+    Remove-Item -LiteralPath $LegacyThinkingVis -Force
+    Write-Host "  [MIGRATED] Removed retired always_on rule '$LegacyThinkingVis'"
 }
 Write-ManagedMarker $CorePluginDir
 

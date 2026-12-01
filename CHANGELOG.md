@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.4.3] - 2026-12-02
+
+退役已过时的 `always_on` 工具前置播报规则，并补充 Gemini 4 隐式前缀缓存卫生规范（`global/plugin.json` 升至 `1.4.3`）：
+
+- **退役并移除 `global/THINKING-VISIBILITY.md`**：
+  - 宿主原生状态栏、步骤清单与运行计时器已替代早期“防黑盒”需求，且原规则要求每次调工具前输出 1–2 句，既与多工具并行调用节奏冲突，也与 `rules/LONG-TASKS.md`「禁止：逐条播报工具调用」正面矛盾，为此不得不反复叠加豁免补丁。现按 `RULE-MAINTENANCE.md` §14 直接移除，常驻底座精简为 `global/GEMINI.md` + `global/AGENTS.md`。
+  - 双端安装器（`install.ps1` 与 `hooks/unix/hooks-installer.mjs`）停止分发 `THINKING-VISIBILITY.md`，并在升级安装时自动检测并删除旧版遗留的 `~/.gemini/config/plugins/antigravity-core-rules/rules/THINKING-VISIBILITY.md`，防止老用户升级后旧的 `always_on` 文件继续生效。
+  - 清理 `skills/multi-agent-orchestrator/SKILL.md`、`skills/read-only-verify/SKILL.md` 与 `README.md` 中的过时引用，后台子代理仅保留静默推进与结构化精简回报纪律。
+- **补充 Gemini 4 隐式前缀缓存卫生规范（`rules/RULE-MAINTENANCE.md`、`skills/multi-agent-orchestrator/SKILL.md`）**：
+  - `rules/RULE-MAINTENANCE.md` 新增 §14.1「静态前缀与隐式缓存卫生」：修改常驻规则、按需规则/Skill 或 MCP 桥接 Prompt 模板时坚持静态置顶、动态后置，禁止在头部插入时间戳、请求 ID 等可变字段，兼顾 Gemini 4 全系列 ≥ 4,096 tokens 隐式前缀缓存与常驻底座精简。
+  - `skills/multi-agent-orchestrator/SKILL.md` 同步扩展隐式缓存保护与 §3 Prompt 契约（多路并行统一模型、共享背景与约束前置、差异化目标与 `tasks` 后置、复用存活子代理），并同步更新 `README.md` 文件总表说明。
+- **验证状态（`VERIFIED`）**：
+  - `install.ps1` / `uninstall.ps1` / `hooks/scripts/pretool_guard.ps1` 纯 ASCII 与 PowerShell 语法解析通过；`node --check hooks/unix/hooks-installer.mjs` 通过；
+  - Windows `pwsh`（`install.ps1` / `uninstall.ps1`）与 Node（`hooks/unix/hooks-installer.mjs`）隔离沙盒均实测验证：预设的旧版 `rules/THINKING-VISIBILITY.md` 自动清理、`AGENTS.md` 正确部署、卸载完整还原备份。
+
 ## [1.4.2] - 2026-11-29
 
 针对 Antigravity 上游 [`google-antigravity/antigravity-cli#1886`](https://github.com/google-antigravity/antigravity-cli/issues/1886) 与 [`#1823`](https://github.com/google-antigravity/antigravity-cli/issues/1823) 后台安全预检（`agy_tool_safety` → `sir_flash_lite` → `severe_internal_risks_agy`）在长会话中因高频 `bash -lc` / 链式命令触发误报重审导致的隐性配额消耗，细化 Shell 偏好与只读命令执行策略（`global/plugin.json` 升至 `1.4.2`）：

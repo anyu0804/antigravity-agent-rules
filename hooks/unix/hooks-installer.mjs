@@ -489,12 +489,6 @@ async function install(opts) {
       forwardHome,
       forwardWs,
     );
-    copyWithPlaceholderReplacement(
-      path.join(REPO_ROOT, 'global', 'THINKING-VISIBILITY.md'),
-      path.join(corePluginDir, 'rules', 'THINKING-VISIBILITY.md'),
-      forwardHome,
-      forwardWs,
-    );
     for (const rf of CORE_RULE_FILES) {
       copyWithPlaceholderReplacement(
         path.join(REPO_ROOT, 'rules', rf),
@@ -502,6 +496,11 @@ async function install(opts) {
         forwardHome,
         forwardWs,
       );
+    }
+    const legacyThinkingVis = path.join(corePluginDir, 'rules', 'THINKING-VISIBILITY.md');
+    if (fs.existsSync(legacyThinkingVis)) {
+      fs.rmSync(legacyThinkingVis, { force: true });
+      console.log(`  [MIGRATED] Removed retired always_on rule '${legacyThinkingVis}'`);
     }
     writeManagedMarker(corePluginDir);
     if (fs.existsSync(legacyAnyiFull)) {
